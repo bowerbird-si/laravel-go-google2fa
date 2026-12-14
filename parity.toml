@@ -26,43 +26,115 @@ verified = 2026-12-14
 [[ability]]
 id = "totp.rfc6238"
 upstream = "Google2FA::oathTotp for RFC 6238 SHA-1, SHA-256, and SHA-512 test vectors across timestamps"
-status = "planned"
+status = "covered"
+tests = [
+  "conformance_test.go::TestPHPConformance/rfc6238-sha512-20000000000",
+  "testdata/conformance/cases/rfc6238.json#rfc6238-sha1-59",
+  "testdata/conformance/cases/rfc6238.json#rfc6238-sha1-1234567890",
+  "testdata/conformance/cases/rfc6238.json#rfc6238-sha1-20000000000",
+  "testdata/conformance/cases/rfc6238.json#rfc6238-sha256-59",
+  "testdata/conformance/cases/rfc6238.json#rfc6238-sha256-1234567890",
+  "testdata/conformance/cases/rfc6238.json#rfc6238-sha256-20000000000",
+  "testdata/conformance/cases/rfc6238.json#rfc6238-sha512-59",
+  "testdata/conformance/cases/rfc6238.json#rfc6238-sha512-1234567890",
+  "testdata/conformance/cases/rfc6238.json#rfc6238-sha512-20000000000",
+]
 core = true
 
 [[ability]]
 id = "hotp.rfc4226"
 upstream = "RFC 4226 HOTP generation, oathTruncate dynamic truncation, leading zero padding, custom digit lengths, and custom periods"
-status = "planned"
+status = "covered"
+tests = [
+  "totp_test.go::TestDynamicTruncationAndDigits",
+  "testdata/conformance/cases/hotp.json#rfc4226-counter-0",
+  "testdata/conformance/cases/hotp.json#rfc4226-counter-9",
+  "testdata/conformance/cases/hotp.json#totp-leading-zero-6digit",
+  "testdata/conformance/cases/hotp.json#totp-7digit",
+  "testdata/conformance/cases/hotp.json#totp-8digit-sha1",
+  "testdata/conformance/cases/hotp.json#totp-custom-period-15s",
+  "testdata/conformance/cases/hotp.json#totp-custom-period-60s",
+  "testdata/conformance/cases/hotp.json#oath-truncate-rfc4226-example",
+  "testdata/conformance/cases/hotp.json#oath-truncate-leading-zero-suffix",
+  "testdata/conformance/cases/hotp.json#oath-truncate-short-value-unpadded",
+]
 core = true
 
 [[ability]]
 id = "base32.codec_and_validation"
 upstream = "Base32::toBase32, base32Decode, removeInvalidChars, and validation exceptions (InvalidCharacters, SecretKeyTooShort, IncompatibleWithGoogleAuthenticator)"
-status = "planned"
+status = "covered"
+tests = [
+  "base32_test.go::TestBase32ByteHelpers",
+  "testdata/conformance/cases/base32.json#to-base32-pragmarx",
+  "testdata/conformance/cases/base32.json#to-base32-binary-high-bytes",
+  "testdata/conformance/cases/base32.json#decode-upstream-secret",
+  "testdata/conformance/cases/base32.json#decode-lowercase-normalized",
+  "testdata/conformance/cases/base32.json#decode-invalid-at-symbol",
+  "testdata/conformance/cases/base32.json#decode-invalid-padding-equals",
+  "testdata/conformance/cases/base32.json#decode-too-short-empty",
+  "testdata/conformance/cases/base32.json#decode-incompatible-ga-15chars",
+  "testdata/conformance/cases/base32.json#remove-invalid-chars-symbols",
+]
 core = true
 
 [[ability]]
 id = "secret.generation"
 upstream = "Google2FA::generateSecretKey and generateBase32RandomKey with CSPRNG, optional prefix, and Google Authenticator compatibility"
-status = "planned"
+status = "covered"
+tests = [
+  "base32_test.go::TestGenerateSecretKeys",
+]
 core = true
 
 [[ability]]
 id = "verify.window_and_algorithms"
 upstream = "Google2FA::verifyKey, verify, setWindow/getWindow, and setAlgorithm/getAlgorithm across SHA-1, SHA-256, and SHA-512"
-status = "planned"
+status = "covered"
+tests = [
+  "google2fa_test.go::TestConfigurationErrors",
+  "google2fa_test.go::TestStripCodeWhitespace",
+  "testdata/conformance/cases/verify.json#verify-sha1-window2-minus2",
+  "testdata/conformance/cases/verify.json#verify-sha1-window2-plus2",
+  "testdata/conformance/cases/verify.json#verify-sha1-window2-outside-plus3",
+  "testdata/conformance/cases/verify.json#verify-sha1-window0-rejects-drift",
+  "testdata/conformance/cases/verify.json#verify-alias-swapped-args",
+  "testdata/conformance/cases/verify.json#verify-sha256-window2-exact",
+  "testdata/conformance/cases/verify.json#verify-sha512-window2-exact",
+  "testdata/conformance/cases/verify.json#set-algorithm-invalid-md5",
+  "testdata/conformance/cases/verify.json#set-algorithm-uppercase-rejected",
+]
 core = true
 
 [[ability]]
 id = "verify.replay_protection"
 upstream = "Google2FA::verifyKeyNewer rejecting codes at or older than the previously verified time-step counter"
-status = "planned"
+status = "covered"
+tests = [
+  "totp_test.go::TestVerificationChoosesEarliestMatch",
+  "google2fa_test.go::TestTimestampAndReplay",
+  "testdata/conformance/cases/verify.json#verify-newer-sha1-rejects-older",
+  "testdata/conformance/cases/verify.json#verify-newer-sha1-rejects-equal",
+  "testdata/conformance/cases/verify.json#verify-newer-sha1-accepts-newer",
+  "testdata/conformance/cases/verify.json#verify-newer-sha256-accepts-newer",
+  "testdata/conformance/cases/verify.json#verify-newer-sha512-accepts-newer",
+  "testdata/conformance/cases/verify.json#verify-newer-old-timestamp-zero-accepts",
+]
 core = true
 
 [[ability]]
 id = "qrcode.otpauth_url"
 upstream = "QRCode::getQRCodeUrl building RFC 3986 percent-encoded otpauth://totp URIs"
-status = "planned"
+status = "covered"
+tests = [
+  "qrcode_test.go::TestRawURLEncodeBytes",
+  "testdata/conformance/cases/qrcode.json#qr-default-simple",
+  "testdata/conformance/cases/qrcode.json#qr-spaces-and-email-plus",
+  "testdata/conformance/cases/qrcode.json#qr-unicode-and-specials",
+  "testdata/conformance/cases/qrcode.json#qr-rfc3986-unreserved-chars",
+  "testdata/conformance/cases/qrcode.json#qr-sha256-8digits-60s",
+  "testdata/conformance/cases/qrcode.json#qr-sha512-7digits-15s",
+]
 core = true
 
 [[ability]]
@@ -86,19 +158,39 @@ core = true
 [[ability]]
 id = "qrcode.inline_image_rendering"
 upstream = "Google2FA::getQRCodeInline and qrcode_image_backend (SVG, EPS, ImageMagick via BaconQrCode)"
-status = "planned"
+status = "diverged"
+reason = "GetQRCodeURL produces the provisioning URI for a separate QR image encoder."
+tests = [
+  "qrcode_test.go::TestQRCodeURLValidation",
+  "testdata/conformance/cases/qrcode.json#qr-default-simple",
+]
 core = false
 
 [[ability]]
 id = "security.strict_base32_bounds_and_uri_validation"
 upstream = "Unbounded secret length, window, digits and period, permissive non-canonical Base32 trailing bits, PHP empty('0') prefix omission, unchecked otpauth:// URI inputs, negative time-steps, and 32-bit pack('N*', 0, $counter) encoding"
-status = "planned"
+status = "diverged"
+reason = "Go caps secret and window lengths, validates period and digits, checks canonical Base32, encodes the prefix '0', uses full 64-bit counters, rejects negative Unix seconds, and validates and normalizes provisioning URI inputs."
+tests = [
+  "base32_test.go::TestStrictBase32Validation",
+  "base32_test.go::TestGenerateSecretKeys",
+  "totp_test.go::TestVerificationCounterBoundaries",
+  "google2fa_test.go::TestConfigurationErrors",
+  "google2fa_test.go::TestTimestampAndReplay",
+  "qrcode_test.go::TestQRCodeURLValidation",
+  "testdata/conformance/cases/base32.json#decode-invalid-padding-equals",
+]
 core = false
 
 [[ability]]
 id = "verify.newer_return_type"
 upstream = "Google2FA::verifyKeyNewer returning bool|int (true when oldTimestamp is null, matched counter otherwise)"
-status = "planned"
+status = "diverged"
+reason = "Go returns (uint64, bool, error) so the first successful verification also yields a counter, including step zero."
+tests = [
+  "google2fa_test.go::TestTimestampAndReplay",
+  "testdata/conformance/cases/verify.json#verify-newer-sha1-accepts-newer",
+]
 core = false
 
 [[ability]]

@@ -6,4 +6,6 @@ Go port of [`pragmarx/google2fa-laravel`](https://github.com/antonioribeiro/goog
 | --- | --- |
 | Install the package and use it for the first time | [Getting started](getting-started.md) |
 | Find the Go equivalent of a PHP call | [Migrating from PHP](migrating-from-php.md) |
+| Protect secrets and enforce single-use verification | [Security](security.md) |
+
 Community package, not affiliated with Laravel.

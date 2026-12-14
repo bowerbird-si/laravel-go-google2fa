@@ -1,4 +1,5 @@
-// Package google2fa is a Go port of pragmarx/google2fa-laravel: RFC 6238 TOTP and RFC 4226 HOTP two-factor authentication for Go and Laravel for Go.
+// Package google2fa implements RFC 4226 HOTP and RFC 6238 TOTP in Go,
+// following pragmarx/google2fa and pragmarx/google2fa-laravel.
 //
-// Upstream: https://github.com/antonioribeiro/google2fa-laravel
+// Community package, not affiliated with Laravel.
 package google2fa

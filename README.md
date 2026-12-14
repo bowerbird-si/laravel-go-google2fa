@@ -22,14 +22,50 @@ package google2fa_test
 
 import (
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/bowerbird-si/laravel-go-google2fa"
 )
 
-// The quick start: the README shows this example, and CI runs it.
 func Example() {
-	fmt.Println(google2fa.Version != "")
-	// Output: true
+	engine, err := google2fa.New(google2fa.WithWindow(0))
+	if err != nil {
+		panic(err)
+	}
+	secret, err := engine.GenerateDefaultSecretKey()
+	if err != nil {
+		panic(err)
+	}
+	uri, err := engine.GetQRCodeURL("Example", "Account", secret)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("Provisioning URI:", strings.HasPrefix(uri, "otpauth://totp/Example:Account?"))
+
+	// In an application the authenticator app supplies the code.
+	now := time.Unix(1_700_000_000, 0)
+	code, err := engine.OATHTOTPAt(secret, now)
+	if err != nil {
+		panic(err)
+	}
+	matched, ok, err := engine.VerifyKeyNewerAt(secret, code, nil, nil, now)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("Accepted:", ok)
+
+	// Persist matched atomically with the credential before granting access.
+	_, ok, err = engine.VerifyKeyNewerAt(secret, code, &matched, nil, now)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("Replay accepted:", ok)
+
+	// Output:
+	// Provisioning URI: true
+	// Accepted: true
+	// Replay accepted: false
 }
 ```
 
@@ -42,14 +78,16 @@ Follows [pragmarx/google2fa-laravel](https://github.com/antonioribeiro/google2fa
 
 | Parity level | Abilities | Covered | Diverged | Planned | PHP fixtures | Last verified |
 | --- | --- | --- | --- | --- | --- | --- |
-| partial | 15 | 0 | 0 | 15 | 96 | 2026-12-14 |
+| partial | 15 | 7 | 3 | 5 | 96 | 2026-12-14 |
 
 Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/laravel-go-google2fa/blob/main/parity.toml), with the tests that cover it or the reason it differs.
 <!-- /kit:parity -->
 
 ## Differences from PHP
 
-None yet. Every deliberate difference is listed here, with its reason.
+- `GetQRCodeURL` returns the enrollment URI. Pass it to a QR encoder for image rendering.
+- Go checks Base32 bounds and trailing bits, caps the window and digit count, and requires a positive period. It encodes a raw `"0"` prefix, supports full 64-bit counters and rejects negative Unix timestamps. Provisioning validates the secret, uppercases it and rejects control characters in labels.
+- `VerifyKeyNewer` returns `(counter, ok, err)`, including a counter on the first successful verification.
 
 ## Installation and configuration
 
@@ -64,7 +102,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-google2fa/blob/main/d
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-2 tests · 96 PHP fixtures (counted by `kit readme`)
+17 tests · 96 PHP fixtures · 3 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

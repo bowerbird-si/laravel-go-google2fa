@@ -1,0 +1,54 @@
+# Threat model for the Go OTP core
+
+The root package generates shared secrets, computes and verifies HOTP and TOTP codes, and builds enrollment URIs. The planned `laravelgoogle2fa` adapter will connect the engine to Laravel for Go applications and own HTTP and session handling.
+
+## Assets and trust boundaries
+
+- **Keys and enrollment URIs.** The application supplies stored Base32 keys. The core decodes them into HMAC keys. Provisioning URIs deliver the same credentials to authenticator apps.
+- **OTP candidates.** Codes arriving from HTTP clients are untrusted. Company and holder inputs can come from untrusted profile data. Stored credentials can be malformed or stale.
+- **Verification state and time.** The caller provides the prior accepted counter and owns its persistence and integrity. The OS or an injected clock supplies time. User and credential identity, session lifetime and approval belong to the application or adapter.
+- **Process and OS.** The process holds secrets and derived values in memory. Application logs, error responses and dumps cross a disclosure boundary. Secret generation trusts the OS random source.
+
+## T1 — Online guessing and window amplification
+
+A window of `w` checks up to `2w + 1` steps. With six digits and the default window, each guess can match up to three expected codes. `New`, `VerifyAtCounter` and the verification loop cap the window at 60, limiting an attempt to 121 HMACs. Digit widths are limited to 1 through 10. The loop checks code length and ASCII digits before computing an HMAC. The engine accepts low digit counts for compatibility. Applications must choose a suitable width and throttle attempts per account and source.
+
+## T2 — Timing leakage during OTP verification
+
+Early exits and secret-dependent digest indexing could expose which code or part of a code matched. `dynamicTruncate` scans each in-bounds four-byte word and uses `crypto/subtle` to select the RFC 4226 offset. `writePaddedDigits` takes exactly the configured number of divisions by 10. The verifier computes every eligible step, compares with `subtle.ConstantTimeCompare`, and selects the earliest match with a 64-bit mask. Work depends on public configuration, candidate shape and the eligible interval. Success and the matching step are intentionally returned. These controls describe the source-level behavior. The Go compiler, runtime and hardware do not provide a complete side-channel guarantee.
+
+## T3 — Timing leakage in Base32
+
+A decoder lookup keyed by a secret symbol could leak that symbol through cache behavior. `byteRangeMask`, `asciiUppercase`, `encodeSymbol` and `decodeSymbol` use arithmetic masks. `scanBase32` processes every byte of a bounded secret and accumulates the validity mask before returning an alphabet error. Secret length and validation outcomes remain observable. `TestBase32ByteHelpers` checks the arithmetic against a reference for all 256 byte values. `RemoveInvalidChars` exposes the surviving characters by design and is outside the secret validation path.
+
+## T4 — Replay within the acceptance window
+
+Without stored replay state, an observed code can be reused. `VerifyKeyNewer` and `VerifyAtCounter` accept only eligible steps strictly greater than the supplied previous counter. The caller must atomically advance the stored counter for the active credential before granting access. Concurrent calls or separate sessions can otherwise both accept the same step. A decimal code can coincide with a code at a later step. The core enforces monotonic counters rather than uniqueness of all code strings. `TestVerificationCounterBoundaries`, `TestVerificationChoosesEarliestMatch` and `FuzzVerifyOTP` cover these cases.
+
+## T5 — Ambiguous Base32 input
+
+Padding, impossible symbol counts and nonzero trailing bits can create multiple spellings of a key or conceal corruption. The validator accepts only ASCII `A-Z2-7` after ASCII uppercasing. It follows PHP's character, power-of-two and minimum length checks, then rejects impossible lengths and nonzero trailing bits. It accepts both letter cases and emits uppercase for encoding and provisioning. Normalize the case before comparing enrollment records by representation. `TestStrictBase32Validation` covers error precedence and `FuzzBase32Decode` checks re-encoding and round trips.
+
+## T6 — Weak or biased secret generation
+
+A predictable key permits offline code generation. Secret generation fills a buffer via `crypto/rand.Read` and uses each byte's low five bits, which are uniform because 256 is divisible by 32. It masks unused pad bits of the final random symbol and validates the resulting key. Go 1.27 terminates the process if its random source fails. Generation has no fallback random source. The default yields 160 raw key bits. Prefixes contribute no random entropy on their own, and the length option counts the random suffix characters. A caller selecting a short suffix or a prefix-only key assumes responsibility for its entropy.
+
+## T7 — Credential exposure in logs and process memory
+
+`String`, `GoString` and `LogValue` display a stored secret as `[REDACTED]`. Errors carry reason, field or length information without storing input text. `Equal` compares equal-length stored secrets with `subtle.ConstantTimeCompare`. The engine clears working byte slices for encoding and generation, decoded HMAC keys it owns, digests and OTP byte buffers. Go strings, compiler and runtime copies, and key-derived state internal to `crypto/hmac` cannot be reliably erased by this package. The caller owns returned decoded bytes and all returned secret, code and URI strings. Applications should protect stored credentials, avoid logging codes or URIs, and restrict process dumps. `TestStoredSecretAndRedaction` exercises formatting and structured logging.
+
+## T8 — Provisioning URI injection
+
+Profile fields could add URI delimiters or control bytes. `GetQRCodeURL` rejects ASCII controls in company and holder labels, percent-encodes each label using the RFC 3986 unreserved set, and accepts only canonical Base32 secrets. It writes the validated secret in uppercase and uses five fixed query keys in PHP order. `TestQRCodeURLValidation` and `FuzzQRCodeURL` check the labels, parameter order and delimiter count. A valid label can still mislead a human. The application owns the issuer identity and should deliver the URI or QR image only during authenticated enrollment.
+
+## T9 — Adapter session and request handling
+
+The core has no middleware or session state. The planned `laravelgoogle2fa` adapter must treat configuration, user identity, enrollment and session approval as explicit inputs to its authorization decision. It should bind approvals to the authenticated subject and current credential, discard stale approvals on changes or invalid credentials, treat missing required lifetime metadata as expired, and read submitted codes from the request body. Stateless verification must require a code per request and ignore cached approval. Session-backed replay enforcement needs atomic counter advancement across concurrent requests. Session snapshots may require storage on the credential record to supply that guarantee. Route policy, session fixation controls, challenge caching and account recovery remain application concerns until the corresponding adapter controls are implemented and tested.
+
+## T10 — Oversized or malformed inputs and arithmetic overflow
+
+Secrets longer than 1024 bytes fail before allocation. The prefix length is bounded before encoding and addition. Period zero and digit counts outside 1 through 10 fail during construction. Short digests and negative Unix timestamps yield errors. The search clamps bounds to `0` and `math.MaxUint64` and stops before incrementing its final counter. The 386 tests exercise the same algorithms and full-width counters as amd64. The three native fuzz targets exercise arbitrary bytes, counter limits and malformed URI input. HTTP body and profile field length limits remain the caller's responsibility. The API accepts arbitrary label and candidate lengths, and opt-in whitespace stripping can scan the supplied code.
+
+## Out of scope
+
+Secret storage, QR image rendering, rate limits, recovery codes, phishing resistance, and a compromised process, system clock or authenticator are outside the core's boundary.
