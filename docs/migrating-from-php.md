@@ -30,3 +30,16 @@ Pass counters as `uint64` and Unix seconds as `int64`. HOTP includes all eight b
 counter and Unix-time methods return `ErrNegativeTimestamp` for pre-epoch values.
 Provisioning URIs use uppercase Base32 keys and reject ASCII control bytes in labels with
 `ErrInvalidQRParameter`.
+
+## Laravel integration
+
+| PHP | Go |
+| --- | --- |
+| Service provider and facade | Register `laravelgoogle2fa.New()` and resolve the service with `laravelgoogle2fa.From(ctx)`. |
+| `otp_secret_column` | Implement `Google2FASecret() string` on your auth user type. Use the empty string for an unenrolled user. |
+| Blade challenge view | Set the middleware's `OnChallenge` field to render your application's response. The default renders text or JSON with `Cache-Control: no-store`. |
+| `LoginViaRemember` event listener | Call `Authenticator.LoginViaRememberUser` explicitly when application policy allows a remembered first factor to approve 2FA. |
+| Session-backed `Middleware` | Install `laravelgoogle2fa.Middleware[User]{}` after `StartSession` and the first-factor auth guard. |
+| `MiddlewareStateless` | Install `laravelgoogle2fa.StatelessMiddleware[User]{}` after a first-factor API guard. |
+
+Submit the OTP in a JSON object, URL-encoded form, or multipart body. An OTP in the query string cannot approve a request. Stateful middleware requires a session for enrolled users. Approval for a different account or secret is discarded, and a finite lifetime expires if its last-approval timestamp is missing.

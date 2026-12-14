@@ -17,7 +17,7 @@ source = "github.com/bowerbird-si/laravel-rust-google2fa@aee838c71cc6c2d3a7b53f2
 path = "testdata/conformance"
 
 [parity]
-level = "partial"
+level = "full"
 verified = 2026-12-14
 
 # The ability rows come from the owner: `scripts/kit parity sync` adds them as planned rows. Set each
@@ -140,19 +140,37 @@ core = true
 [[ability]]
 id = "laravel.config_and_provider"
 upstream = "ServiceProvider binding pragmarx.google2fa singleton and config/google2fa.php defaults and OTP_* environment variables"
-status = "planned"
+status = "covered"
+tests = [
+  "laravelgoogle2fa/config_test.go::TestConfigDefaultsAndEnvironment",
+  "laravelgoogle2fa/config_test.go::TestProviderBoot",
+  "laravelgoogle2fa/config_test.go::TestConfigValidationAndServiceHelpers",
+]
 core = true
 
 [[ability]]
 id = "laravel.authenticator_and_session"
 upstream = "Support\\Authenticator session login/logout, lifetime expiration, keep_alive, forbid_old_passwords, LoginViaRemember, and HTTP challenge status/error mapping"
-status = "planned"
+status = "covered"
+tests = [
+  "laravelgoogle2fa/authenticator_test.go::TestAuthenticatorBindingAndInvalidation",
+  "laravelgoogle2fa/authenticator_test.go::TestAuthenticatorLifetime",
+  "laravelgoogle2fa/authenticator_test.go::TestAuthenticatorRememberAndChallenges",
+  "laravelgoogle2fa/authenticator_test.go::TestAuthenticatorReplay",
+  "laravelgoogle2fa/authenticator_test.go::TestLaravelSessionStoreUint64RoundTrip",
+  "laravelgoogle2fa/authenticator_test.go::TestLaravelSessionStoreConcurrentAdvance",
+]
 core = true
 
 [[ability]]
 id = "laravel.middleware"
 upstream = "Middleware (session-backed) and MiddlewareStateless (per-request) route protection for Laravel HTTP pipelines"
-status = "planned"
+status = "covered"
+tests = [
+  "laravelgoogle2fa/middleware_test.go::TestSessionMiddlewareInvalidation",
+  "laravelgoogle2fa/middleware_test.go::TestStatelessMiddlewareBodyInput",
+  "laravelgoogle2fa/middleware_test.go::TestMiddlewareChallengeResponder",
+]
 core = true
 
 [[ability]]
@@ -196,11 +214,24 @@ core = false
 [[ability]]
 id = "laravel.blade_views_facade_and_events"
 upstream = "PHP Facade, dynamic Eloquent otp_secret_column lookup, Blade view rendering, and Laravel 5.3/5.4 event classes"
-status = "planned"
+status = "diverged"
+reason = "Go resolves the service from the application context and reads the secret through a typed user interface. Applications supply their own challenge response and call the opt-in remember helper explicitly."
+tests = [
+  "laravelgoogle2fa/config_test.go::TestProviderBoot",
+  "laravelgoogle2fa/middleware_test.go::TestMiddlewareChallengeResponder",
+  "laravelgoogle2fa/authenticator_test.go::TestAuthenticatorRememberAndChallenges",
+]
 core = false
 
 [[ability]]
 id = "laravel.fail_closed_session_and_body_input"
 upstream = "Google2FA::passwordExpired treating a missing auth_time as fresh, unbound auth_passed session approval, and Input reading one_time_password from the query string as well as the body"
-status = "planned"
+status = "diverged"
+reason = "Go requires bound approval and a timestamp for finite lifetimes, requires an active session in stateful mode, and accepts OTP input only from a successfully parsed request body."
+tests = [
+  "laravelgoogle2fa/middleware_test.go::TestSessionMiddlewareInvalidation",
+  "laravelgoogle2fa/middleware_test.go::TestStatelessMiddlewareBodyInput",
+  "laravelgoogle2fa/middleware_test.go::TestMiddlewareNegativeClock",
+  "laravelgoogle2fa/authenticator_test.go::TestAuthenticatorLifetime",
+]
 core = false
