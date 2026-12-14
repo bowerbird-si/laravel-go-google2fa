@@ -113,7 +113,7 @@ func options() laravel.Options {
 				route.Middleware(
 					auth.Authenticate{},
 					laravelgoogle2fa.Middleware[User]{},
-				).Get("/account", func(r *web.Request) *web.Response {
+				).Any("/account", func(r *web.Request) *web.Response {
 					return web.Text("protected").WithStatus(http.StatusOK)
 				})
 			},

@@ -40,7 +40,7 @@ func TestCookbookEnrollmentAndAtomicReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(uri, "otpauth://totp/Acme%20Corp:account-1?secret=") {
-		t.Fatalf("unexpected provisioning URI: %s", uri)
+		t.Fatalf("provisioning URI missing expected prefix (len=%d)", len(uri))
 	}
 	code, err := svc.GetCurrentOTP(secret)
 	if err != nil {
@@ -116,7 +116,7 @@ func TestCookbookCustomChallengeAndStatelessRoutes(t *testing.T) {
 					WithHeader("Cache-Control", "no-store")
 			},
 		}
-		webGroup.Middleware(auth.Authenticate{}, guard).Get("/settings/security", func(_ *web.Request) *web.Response {
+		webGroup.Middleware(auth.Authenticate{}, guard).Any("/settings/security", func(_ *web.Request) *web.Response {
 			return web.Text("security settings")
 		})
 
@@ -133,7 +133,9 @@ func TestCookbookCustomChallengeAndStatelessRoutes(t *testing.T) {
 	}
 	app := mustApp(t, opts)
 
-	// Recipe 3: HTML challenge on GET returns 200 with Cache-Control: no-store.
+	// Recipe 3: HTML challenge on GET returns 200 with Cache-Control: no-store,
+	// POST with wrong OTP returns 422, POST with valid OTP approves the session,
+	// and a subsequent GET reaches the protected route without re-prompting.
 	client := &browser{app: app, cookies: map[string]*http.Cookie{}}
 	requireStatus(t, client.request(http.MethodPost, "/login", "", ""), http.StatusNoContent)
 	rec := client.request(http.MethodGet, "/settings/security", "", "")
@@ -145,6 +147,22 @@ func TestCookbookCustomChallengeAndStatelessRoutes(t *testing.T) {
 		t.Fatalf("expected HTML challenge form, got %q", rec.Body.String())
 	}
 
+	code, err := google2fa.Default().OATHTOTPAt(secret, fixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, client.request(http.MethodPost, "/settings/security", "application/x-www-form-urlencoded", "one_time_password=000000"), http.StatusUnprocessableEntity)
+	approved := client.request(http.MethodPost, "/settings/security", "application/x-www-form-urlencoded", "one_time_password="+code)
+	requireStatus(t, approved, http.StatusOK)
+	if approved.Body.String() != "security settings" {
+		t.Fatalf("approved POST body = %q, want security settings", approved.Body.String())
+	}
+	cached := client.request(http.MethodGet, "/settings/security", "", "")
+	requireStatus(t, cached, http.StatusOK)
+	if cached.Body.String() != "security settings" {
+		t.Fatalf("cached GET body = %q, want security settings", cached.Body.String())
+	}
+
 	// Recipe 4: Stateless API route rejects missing OTP (400) and accepts valid JSON body (200).
 	missingReq := httptest.NewRequest(http.MethodPost, "https://example.test/api/keys/revoke-all", nil)
 	missingReq.Header.Set("Accept", "application/json")
@@ -152,10 +170,6 @@ func TestCookbookCustomChallengeAndStatelessRoutes(t *testing.T) {
 	app.ServeHTTP(missingRec, missingReq)
 	requireStatus(t, missingRec, http.StatusBadRequest)
 
-	code, err := google2fa.Default().OATHTOTPAt(secret, fixed)
-	if err != nil {
-		t.Fatal(err)
-	}
 	validReq := httptest.NewRequest(http.MethodPost, "https://example.test/api/keys/revoke-all",
 		strings.NewReader(`{"one_time_password":"`+code+`"}`))
 	validReq.Header.Set("Accept", "application/json")

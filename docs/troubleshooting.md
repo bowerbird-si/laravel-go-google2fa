@@ -22,6 +22,10 @@ Match errors with `errors.Is`:
 | `google2fa.ErrInvalidQRParameter` | `company` or `holder` contains ASCII control bytes (`0x00..=0x1F`, `0x7F`). | Sanitize issuer and account labels before calling `GetQRCodeURL`. |
 | `google2fa.ErrNegativeTimestamp` | Negative Unix seconds passed to `GetTimestamp`, `OATHTOTPAt`, or `VerifyKeyAt`. | Use post-1970 UTC timestamps (`time.Now()`). |
 | `laravelgoogle2fa.ErrEmptyOneTimePassword` | Empty OTP passed to `Authenticator.RequireOneTimePassword` when `ThrowExceptions` is `true`. | Prompt the user for their one-time password. |
+| `laravelgoogle2fa.ErrUninitializedService` | `Authenticator` was constructed with a nil or zero-value `&Service{}`. | Construct services with `laravelgoogle2fa.NewService(cfg)` or `laravelgoogle2fa.New(...)`. |
+| `laravelgoogle2fa.ErrNilSession` | Stateful `Authenticator` has a nil `TwoFactorSession`. | Pass `NewLaravelSessionStore(r.Session())` or `new(MemorySessionStore)`, or use `BootStateless`. |
+| `laravelgoogle2fa.ErrEmptySubject` | An enrolled user returned `""` from `AuthIdentifier()`. | Return a non-empty stable account identifier from `AuthIdentifier()`. |
+| `laravelgoogle2fa.ErrCorruptSessionCounter` | Stored `otp_timestamp` in session is malformed, wrong-typed, overflowing, or imprecise. | Clear the corrupted 2FA session via `Authenticator.Logout()` and re-authenticate. |
 
 ## Common symptoms and fixes
 

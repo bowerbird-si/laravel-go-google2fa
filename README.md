@@ -104,7 +104,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-google2fa/blob/main/d
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-34 tests · 96 PHP fixtures · 3 fuzz targets (counted by `kit readme`)
+38 tests · 96 PHP fixtures · 4 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

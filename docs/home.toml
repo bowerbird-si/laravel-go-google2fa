@@ -2,7 +2,7 @@
 # docs/index.md. Keep the claims in step with the README; every example here is checked against it.
 
 tagline = "Go port of pragmarx/google2fa-laravel: RFC 6238 TOTP and RFC 4226 HOTP two-factor authentication for Go."
-lead = "Go port of pragmarx/google2fa v9.1.0 and pragmarx/google2fa-laravel v3.0.1 verified against 96 PHP fixtures. Constant-time verification across the full window, crypto/rand secret generation, replay-safe counter tracking, and account-and-secret-bound Laravel for Go middleware."
+lead = "Go port of pragmarx/google2fa v9.1.0 and pragmarx/google2fa-laravel v3.0.1 verified against 96 PHP fixtures. Constant-time verification across eligible window steps, crypto/rand secret generation, monotonic counter checks, and account-and-secret-bound Laravel for Go middleware."
 install = "go get github.com/bowerbird-si/laravel-go-google2fa"
 
 [[feature]]
@@ -11,10 +11,10 @@ text = "Matches PHP OTP codes, Base32 handling, and `otpauth://` URIs across 96 
 
 [[feature]]
 title = "Constant-time verification"
-text = "Evaluates every window step with `crypto/subtle`, branchless Base32 encoding and decoding, and fixed-order dynamic truncation, then clears temporary secret and OTP buffers."
+text = "Evaluates every eligible window step with `crypto/subtle`, branchless Base32 encoding and decoding, and fixed-order dynamic truncation, then clears temporary secret and OTP buffers."
 
 [[feature]]
-title = "Replay-safe counter tracking"
+title = "Monotonic counter checks"
 text = "`VerifyKeyNewer` and `VerifyKeyNewerAt` reject time steps at or below the last verified counter and return `(counter, ok, err)` for atomic database persistence or `ForbidOldPasswords`."
 
 [[feature]]

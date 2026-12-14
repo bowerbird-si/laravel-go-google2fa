@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"reflect"
 
 	"go.laravel.com/auth"
 )
@@ -34,9 +35,27 @@ const (
 	OTPStatusInvalid OTPStatus = "invalid"
 )
 
-// ErrEmptyOneTimePassword is PHP's missing-code exception. Check it with
-// errors.Is after calling RequireOneTimePassword with ThrowExceptions enabled.
-var ErrEmptyOneTimePassword = errors.New("one-time password cannot be empty")
+var (
+	// ErrEmptyOneTimePassword is PHP's missing-code exception. Check it with
+	// errors.Is after calling RequireOneTimePassword with ThrowExceptions enabled.
+	ErrEmptyOneTimePassword = errors.New("one-time password cannot be empty")
+
+	// ErrUninitializedService is returned when an Authenticator is backed by a
+	// nil or zero-value Service that was not constructed via NewService.
+	ErrUninitializedService = errors.New("laravelgoogle2fa: service must be constructed with NewService")
+
+	// ErrNilSession is returned when a stateful Authenticator has a nil
+	// TwoFactorSession store.
+	ErrNilSession = errors.New("laravelgoogle2fa: stateful authenticator requires a non-nil session store")
+
+	// ErrEmptySubject is returned when an enrolled user has an empty auth
+	// identifier, preventing a unique session binding.
+	ErrEmptySubject = errors.New("laravelgoogle2fa: authenticated user subject must not be empty")
+
+	// ErrCorruptSessionCounter is returned when a stored replay counter cannot
+	// be parsed as an exact uint64.
+	ErrCorruptSessionCounter = errors.New("laravelgoogle2fa: stored replay counter is unreadable")
+)
 
 // HasTwoFactorSecret replaces PHP's dynamic otp_secret_column lookup. Implement
 // Google2FASecret on the user model, returning "" for an unenrolled account.
@@ -55,6 +74,19 @@ type TwoFactorUser interface {
 // UserSubject returns Laravel's canonical string ID for the user. For manual
 // approvals, pass UserSubject(user) to Login to match Middleware's binding.
 func UserSubject(user auth.Authenticatable) string { return user.AuthIdentifier() }
+
+func isNilUser(user TwoFactorUser) bool {
+	if user == nil {
+		return true
+	}
+	v := reflect.ValueOf(user)
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
+		return v.IsNil()
+	default:
+		return false
+	}
+}
 
 func computeAuthBinding(subject string, rawSecret []byte) string {
 	h := sha256.New()
@@ -95,6 +127,16 @@ func BootStateless(svc *Service, stores ...TwoFactorSession) *Authenticator {
 	return Boot(svc, store).SetStateless(true)
 }
 
+func (a *Authenticator) validate() error {
+	if a == nil || !a.service.isInitialized() {
+		return ErrUninitializedService
+	}
+	if !a.stateless && a.session == nil {
+		return ErrNilSession
+	}
+	return nil
+}
+
 // SetStateless switches session handling on or off, like PHP's setStateless.
 func (a *Authenticator) SetStateless(stateless bool) *Authenticator {
 	a.stateless = stateless
@@ -102,7 +144,7 @@ func (a *Authenticator) SetStateless(stateless bool) *Authenticator {
 }
 
 // IsStateless reports whether session approval is ignored.
-func (a *Authenticator) IsStateless() bool { return a.stateless }
+func (a *Authenticator) IsStateless() bool { return a != nil && a.stateless }
 
 // IsActivated reports whether the user enrolled, like PHP's isActivated.
 // For example, IsActivated(user.Google2FASecret()) reports enrollment.
@@ -113,15 +155,25 @@ func (*Authenticator) IsActivated(userSecret string) bool { return IsActivated(u
 
 // SessionKey returns a namespaced key, for example google2fa.auth_time.
 func (a *Authenticator) SessionKey(subKey string) string {
-	if subKey == "" {
-		return a.service.config.SessionVar
+	prefix := DefaultSessionVar
+	if a != nil && a.service != nil && a.service.config.SessionVar != "" {
+		prefix = a.service.config.SessionVar
 	}
-	return a.service.config.SessionVar + "." + subKey
+	if subKey == "" {
+		return prefix
+	}
+	return prefix + "." + subKey
 }
 
-// BindingFor validates the secret and computes an account- and key-bound
-// digest for use with PHP's session approval flag.
+// BindingFor validates the subject and secret and computes an account- and
+// key-bound digest for use with PHP's session approval flag.
 func (a *Authenticator) BindingFor(subject, userSecret string) (string, error) {
+	if err := a.validate(); err != nil {
+		return "", err
+	}
+	if subject == "" {
+		return "", ErrEmptySubject
+	}
 	raw, err := a.service.engine.Base32Decode(userSecret)
 	if err != nil {
 		return "", err
@@ -165,9 +217,20 @@ func (a *Authenticator) discardMismatchedBinding(binding string) {
 	}
 }
 
-// Logout clears PHP's OTP session state, including the account binding.
+// expireApproval clears cached session approval while preserving the
+// credential binding and accepted replay counter for the same credential.
+func (a *Authenticator) expireApproval() {
+	if a == nil || a.stateless || a.session == nil {
+		return
+	}
+	a.session.Forget(a.SessionKey(SessionAuthPassed))
+	a.session.Forget(a.SessionKey(SessionAuthTime))
+}
+
+// Logout clears all PHP OTP session state, including the account binding and
+// replay counter.
 func (a *Authenticator) Logout() {
-	if a.stateless {
+	if a == nil || a.stateless || a.session == nil {
 		return
 	}
 	a.session.Forget(a.SessionKey(SessionAuthPassed))
@@ -179,6 +242,9 @@ func (a *Authenticator) Logout() {
 // LoginViaRemember records a bound login when an application elects to trust
 // remember-me authentication, like PHP's LoginViaRemember listener.
 func (a *Authenticator) LoginViaRemember(viaRemember bool, subject, userSecret string, now uint64) (bool, error) {
+	if err := a.validate(); err != nil {
+		return false, err
+	}
 	if !IsActivated(userSecret) {
 		a.Logout()
 		return false, nil
@@ -193,9 +259,12 @@ func (a *Authenticator) LoginViaRemember(viaRemember bool, subject, userSecret s
 }
 
 // LoginViaRememberUser uses UserSubject and the model's secret for the same
-// binding as Middleware. A nil user clears any stale approval.
+// binding as Middleware. A nil or typed-nil user clears any stale approval.
 func (a *Authenticator) LoginViaRememberUser(viaRemember bool, user TwoFactorUser, now uint64) (bool, error) {
-	if user == nil {
+	if err := a.validate(); err != nil {
+		return false, err
+	}
+	if isNilUser(user) {
 		a.Logout()
 		return false, nil
 	}
@@ -203,8 +272,12 @@ func (a *Authenticator) LoginViaRememberUser(viaRemember bool, user TwoFactorUse
 }
 
 // PasswordExpired checks PHP's passwordExpired rule in whole minutes and
-// clears expired approval. Finite approval requires a stored timestamp.
+// expires stale approval while retaining the credential-bound replay counter.
+// Finite approval requires a stored timestamp.
 func (a *Authenticator) PasswordExpired(now uint64) bool {
+	if err := a.validate(); err != nil {
+		return true
+	}
 	if a.stateless {
 		return false
 	}
@@ -212,7 +285,7 @@ func (a *Authenticator) PasswordExpired(now uint64) bool {
 	if lifetime := a.service.config.Lifetime; lifetime != 0 {
 		last, ok := a.session.GetUint64(timeKey)
 		if !ok || (max(now, last)-min(now, last))/60 > lifetime {
-			a.Logout()
+			a.expireApproval()
 			return true
 		}
 	}
@@ -251,6 +324,9 @@ func (a *Authenticator) twoFactorAuthStillValidFor(binding string, now uint64) b
 // CanPassWithoutCheckingOTP implements PHP's bypass rules for unenrolled users,
 // disabled enforcement, or unexpired bound approval.
 func (a *Authenticator) CanPassWithoutCheckingOTP(subject, userSecret string, now uint64) (bool, error) {
+	if err := a.validate(); err != nil {
+		return false, err
+	}
 	if !IsActivated(userSecret) {
 		a.Logout()
 		return true, nil
@@ -268,9 +344,21 @@ func (a *Authenticator) tracksCounter() bool {
 // VerifyGoogle2FA verifies a candidate against the current session replay
 // counter, like PHP's verifyGoogle2FA. Use CheckOTP to record the result.
 func (a *Authenticator) VerifyGoogle2FA(secret, otp string, now uint64) (uint64, bool, error) {
+	if err := a.validate(); err != nil {
+		return 0, false, err
+	}
 	var old *uint64
 	if a.tracksCounter() {
-		if counter, ok := a.session.GetUint64(a.SessionKey(SessionOTPTimestamp)); ok {
+		key := a.SessionKey(SessionOTPTimestamp)
+		if reader, ok := a.session.(counterReader); ok {
+			counter, present, valid := reader.readCounter(key)
+			if present {
+				if !valid {
+					return 0, false, ErrCorruptSessionCounter
+				}
+				old = &counter
+			}
+		} else if counter, ok := a.session.GetUint64(key); ok {
 			old = &counter
 		}
 	}
@@ -280,6 +368,9 @@ func (a *Authenticator) VerifyGoogle2FA(secret, otp string, now uint64) (uint64,
 // RequireOneTimePassword is PHP's getOneTimePassword behavior, returning
 // ErrEmptyOneTimePassword when otp is empty and ThrowExceptions is enabled.
 func (a *Authenticator) RequireOneTimePassword(otp string) (string, error) {
+	if err := a.validate(); err != nil {
+		return "", err
+	}
 	if otp == "" && a.service.config.ThrowExceptions {
 		return "", ErrEmptyOneTimePassword
 	}
@@ -348,5 +439,8 @@ func (*Authenticator) MakeChallengeStatus(isGet bool, status OTPStatus) int {
 
 // ErrorMessageForStatus selects a PHP challenge message for an HTTP status.
 func (a *Authenticator) ErrorMessageForStatus(status int) string {
+	if a == nil || a.service == nil {
+		return DefaultErrorMessages().ForStatus(status)
+	}
 	return a.service.config.ErrorMessages.ForStatus(status)
 }

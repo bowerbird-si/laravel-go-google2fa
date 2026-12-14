@@ -62,10 +62,6 @@ func handle[U TwoFactorUser](r *web.Request, next web.Next, stateless bool, onCh
 	if hasSession {
 		a = Boot(svc, NewLaravelSessionStore(r.Session()))
 	}
-	if auth.ID(r) == "" {
-		a.Logout()
-		return next(r)
-	}
 	user := auth.User[U](r)
 	if user == nil {
 		a.Logout()
@@ -80,7 +76,12 @@ func handle[U TwoFactorUser](r *web.Request, next web.Next, stateless bool, onCh
 		return next(r)
 	}
 
-	binding, err := a.bindingOrLogout(UserSubject(*user), secret)
+	subject := UserSubject(*user)
+	if subject == "" {
+		a.Logout()
+		return web.Fail(ErrEmptySubject)
+	}
+	binding, err := a.bindingOrLogout(subject, secret)
 	if err != nil {
 		return web.Fail(err)
 	}

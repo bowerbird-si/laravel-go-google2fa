@@ -130,6 +130,12 @@ func TestSessionMiddlewareInvalidation(t *testing.T) {
 			assertCleared(t, a, store)
 			return web.NoContent()
 		})
+		group.Get("/expired-state", func(r *web.Request) *web.Response {
+			store := laravelgoogle2fa.NewLaravelSessionStore(r.Session())
+			a := laravelgoogle2fa.Boot(laravelgoogle2fa.From(r), store)
+			assertApprovalExpired(t, a, store)
+			return web.NoContent()
+		})
 		group.Middleware(laravelgoogle2fa.Middleware[fixtureUser]{}).
 			Any("/protected", func(*web.Request) *web.Response { return web.NoContent() })
 		group.Middleware(laravelgoogle2fa.StatelessMiddleware[fixtureUser]{}).
@@ -172,13 +178,20 @@ func TestSessionMiddlewareInvalidation(t *testing.T) {
 	submit(secretB)
 	send(http.MethodPost, "/seed/missing", "", 204)
 	send(http.MethodPost, "/protected", "", 400)
-	send(http.MethodGet, "/state", "", 204)
-	submit(secretB)
+	send(http.MethodGet, "/expired-state", "", 204)
+	// Already-consumed step is still blocked after approval expires.
+	send(http.MethodPost, "/protected", "one_time_password="+currentOTP(t, svc, secretB), 422)
+	// Next step within the configured window succeeds.
+	nextCodeB, err := svc.Google2FA().OATHTOTPAtUnix(secretB, fixtureNow+30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send(http.MethodPost, "/protected", "one_time_password="+nextCodeB, 204)
 	send(http.MethodPost, "/seed/future", "", 204)
 	send(http.MethodPost, "/protected", "", 400)
-	send(http.MethodGet, "/state", "", 204)
+	send(http.MethodGet, "/expired-state", "", 204)
+	send(http.MethodPost, "/protected", "one_time_password="+nextCodeB, 422)
 
-	submit(secretB)
 	users.byID["b"] = fixtureUser{id: "b"}
 	send(http.MethodPost, "/protected", "", 204)
 	send(http.MethodGet, "/state", "", 204)
@@ -325,6 +338,37 @@ func TestMiddlewareNegativeClock(t *testing.T) {
 	}
 	b := browser{app: mustApp(t, options)}
 	requireStatus(t, b.request(http.MethodPost, "/api", "", ""), 500)
+}
+
+// TestMiddlewareEmptySubjectFailsClosed ensures an enrolled user with an empty
+// AuthIdentifier cannot bypass stateful or stateless 2FA as a guest.
+func TestMiddlewareEmptySubjectFailsClosed(t *testing.T) {
+	emptyIDGuard := auth.Via(func(*web.Request) (*fixtureUser, error) {
+		return &fixtureUser{id: "", secret: secretA}, nil
+	})
+	var reached bool
+	options := appOptions(clockedPackage(), nil)
+	options.Routes.Bare = func(route *routing.Router, _ *config.Config) {
+		handler := func(*web.Request) *web.Response {
+			reached = true
+			return web.NoContent()
+		}
+		route.Middleware(
+			middleware.StartSession{Store: session.NewMemoryStore(time.Hour)},
+			emptyIDGuard,
+			laravelgoogle2fa.Middleware[fixtureUser]{},
+		).Get("/stateful", handler)
+		route.Middleware(
+			emptyIDGuard,
+			laravelgoogle2fa.StatelessMiddleware[fixtureUser]{},
+		).Post("/stateless", handler)
+	}
+	b := browser{app: mustApp(t, options), cookies: make(map[string]*http.Cookie)}
+	requireStatus(t, b.request(http.MethodGet, "/stateful", "", ""), http.StatusInternalServerError)
+	requireStatus(t, b.request(http.MethodPost, "/stateless", "", ""), http.StatusInternalServerError)
+	if reached {
+		t.Fatal("protected handler ran for enrolled user with empty subject")
+	}
 }
 
 func fixtureGuard() web.Middleware {

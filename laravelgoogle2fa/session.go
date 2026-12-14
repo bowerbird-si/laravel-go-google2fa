@@ -1,11 +1,16 @@
 package laravelgoogle2fa
 
 import (
+	"math"
 	"strconv"
 	"sync"
 
 	"go.laravel.com/session"
 )
+
+// maxExactFloat64 is the largest integer (2^53) representable without loss of
+// precision in an IEEE-754 float64 JSON number.
+const maxExactFloat64 = float64(uint64(1) << 53)
 
 // TwoFactorSession is the storage used by PHP's session-backed authenticator.
 // For example, wrap a Laravel session with NewLaravelSessionStore(r.Session()).
@@ -29,14 +34,49 @@ type TwoFactorSession interface {
 	Forget(key string)
 }
 
+// counterReader lets built-in stores distinguish an absent counter from a
+// corrupted or unreadable stored value so verification fails closed.
+type counterReader interface {
+	readCounter(key string) (value uint64, present, valid bool)
+}
+
 var (
 	_ TwoFactorSession = (*LaravelSessionStore)(nil)
 	_ TwoFactorSession = (*MemorySessionStore)(nil)
 	_ TwoFactorSession = NoopSessionStore{}
+	_ counterReader    = (*LaravelSessionStore)(nil)
+	_ counterReader    = (*MemorySessionStore)(nil)
 
 	// Serializes counter updates even when wrappers share a session handle.
 	sessionCounterMu sync.Mutex
 )
+
+func parseSessionUint64(raw any) (uint64, bool) {
+	switch v := raw.(type) {
+	case string:
+		value, err := strconv.ParseUint(v, 10, 64)
+		return value, err == nil
+	case uint64:
+		return v, true
+	case int64:
+		if v < 0 {
+			return 0, false
+		}
+		return uint64(v), true
+	case int:
+		if v < 0 {
+			return 0, false
+		}
+		return uint64(v), true
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > maxExactFloat64 || math.Trunc(v) != v {
+			return 0, false
+		}
+		return uint64(v), true
+	default:
+		return 0, false
+	}
+}
 
 // LaravelSessionStore adapts Laravel session storage to PHP's OTP session
 // keys. Atomic advancement applies to a shared session handle in one process.
@@ -59,13 +99,30 @@ func (s *LaravelSessionStore) GetBool(key string) (bool, bool) {
 func (s *LaravelSessionStore) PutBool(key string, value bool) { s.session.Put(key, value) }
 
 // GetUint64 reads an exact decimal timestamp or counter from the Laravel session.
+// Legacy JSON integer numbers up to 2^53 are also accepted; malformed or
+// imprecise values report false.
 func (s *LaravelSessionStore) GetUint64(key string) (uint64, bool) {
-	raw, ok := s.GetString(key)
-	if !ok {
-		return 0, false
+	sessionCounterMu.Lock()
+	defer sessionCounterMu.Unlock()
+	value, present, valid := s.readCounterLocked(key)
+	return value, present && valid
+}
+
+func (s *LaravelSessionStore) readCounter(key string) (uint64, bool, bool) {
+	sessionCounterMu.Lock()
+	defer sessionCounterMu.Unlock()
+	return s.readCounterLocked(key)
+}
+
+func (s *LaravelSessionStore) readCounterLocked(key string) (uint64, bool, bool) {
+	if s == nil || s.session == nil {
+		return 0, true, false
 	}
-	value, err := strconv.ParseUint(raw, 10, 64)
-	return value, err == nil
+	if !s.session.Exists(key) {
+		return 0, false, false
+	}
+	value, ok := parseSessionUint64(s.session.Get(key))
+	return value, true, ok
 }
 
 // PutUint64 stores a timestamp or counter as a decimal string. Laravel's
@@ -73,7 +130,7 @@ func (s *LaravelSessionStore) GetUint64(key string) (uint64, bool) {
 func (s *LaravelSessionStore) PutUint64(key string, value uint64) {
 	sessionCounterMu.Lock()
 	defer sessionCounterMu.Unlock()
-	s.PutString(key, strconv.FormatUint(value, 10))
+	s.session.Put(key, strconv.FormatUint(value, 10))
 }
 
 // GetString reads a binding or encoded counter from the Laravel session.
@@ -85,13 +142,20 @@ func (s *LaravelSessionStore) GetString(key string) (string, bool) {
 func (s *LaravelSessionStore) PutString(key, value string) { s.session.Put(key, value) }
 
 // AdvanceUint64IfGreater updates a replay counter atomically on this session handle.
+// If key is present with an unreadable, overflowing, or imprecise value, it
+// fails closed and returns false without overwriting the entry.
 func (s *LaravelSessionStore) AdvanceUint64IfGreater(key string, value uint64) bool {
-	sessionCounterMu.Lock()
-	defer sessionCounterMu.Unlock()
-	if old, ok := s.GetUint64(key); ok && old >= value {
+	if s == nil || s.session == nil {
 		return false
 	}
-	s.PutString(key, strconv.FormatUint(value, 10))
+	sessionCounterMu.Lock()
+	defer sessionCounterMu.Unlock()
+	if old, present, valid := s.readCounterLocked(key); present {
+		if !valid || old >= value {
+			return false
+		}
+	}
+	s.session.Put(key, strconv.FormatUint(value, 10))
 	return true
 }
 
@@ -139,6 +203,17 @@ func (s *MemorySessionStore) GetUint64(key string) (uint64, bool) {
 	return value, ok
 }
 
+func (s *MemorySessionStore) readCounter(key string) (uint64, bool, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	raw, exists := s.values[key]
+	if !exists {
+		return 0, false, false
+	}
+	value, ok := raw.(uint64)
+	return value, true, ok
+}
+
 // PutUint64 stores a timestamp or counter.
 func (s *MemorySessionStore) PutUint64(key string, value uint64) { s.put(key, value) }
 
@@ -151,12 +226,16 @@ func (s *MemorySessionStore) GetString(key string) (string, bool) {
 // PutString stores a binding.
 func (s *MemorySessionStore) PutString(key, value string) { s.put(key, value) }
 
-// AdvanceUint64IfGreater atomically advances a replay counter.
+// AdvanceUint64IfGreater atomically advances a replay counter. If key is
+// already present with a non-uint64 value, it fails closed and returns false.
 func (s *MemorySessionStore) AdvanceUint64IfGreater(key string, value uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if old, ok := s.values[key].(uint64); ok && old >= value {
-		return false
+	if raw, exists := s.values[key]; exists {
+		old, ok := raw.(uint64)
+		if !ok || old >= value {
+			return false
+		}
 	}
 	if s.values == nil {
 		s.values = make(map[string]any)

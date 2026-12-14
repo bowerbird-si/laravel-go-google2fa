@@ -52,10 +52,12 @@ func (p *Package) Register(app *laravel.Registrar) error {
 }
 
 // Service holds immutable, concurrent-safe configuration and an OTP engine.
-// It corresponds to the PHP pragmarx.google2fa container service.
+// It corresponds to the PHP pragmarx.google2fa container service. Construct one
+// with NewService; a zero-value Service fails closed in Authenticator.
 type Service struct {
-	config Config
-	engine google2fa.Google2FA
+	initialized bool
+	config      Config
+	engine      google2fa.Google2FA
 }
 
 // NewService creates a service without a Laravel application, for example
@@ -68,7 +70,11 @@ func NewService(cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("laravelgoogle2fa: %w", err)
 	}
-	return &Service{config: cfg, engine: *engine}, nil
+	return &Service{initialized: true, config: cfg, engine: *engine}, nil
+}
+
+func (s *Service) isInitialized() bool {
+	return s != nil && s.initialized
 }
 
 // Config returns a copy of the active PHP google2fa settings.
@@ -129,7 +135,12 @@ func (s *Service) VerifyKeyNewerAt(secret, code string, oldTimestamp, window *ui
 	return s.engine.VerifyKeyNewerAt(secret, code, oldTimestamp, window, t)
 }
 
-func (s *Service) now() time.Time { return s.config.Clock() }
+func (s *Service) now() time.Time {
+	if s == nil || s.config.Clock == nil {
+		return time.Now()
+	}
+	return s.config.Clock()
+}
 
 // From resolves the PHP pragmarx.google2fa service through the Laravel
 // application context, for example From(r).VerifyKey(secret, code). It panics

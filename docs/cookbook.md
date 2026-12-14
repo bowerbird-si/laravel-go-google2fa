@@ -67,14 +67,16 @@ func VerifyOnce(
 
 	// Execute an atomic conditional SQL update, for example:
 	//   UPDATE users SET totp_last_counter = $1
-	//   WHERE id = $2 AND (totp_last_counter IS NULL OR totp_last_counter < $1)
+	//   WHERE id = $2
+	//     AND totp_secret_version = $3
+	//     AND (totp_last_counter IS NULL OR totp_last_counter < $1)
 	// Return true only when RowsAffected() == 1.
 	return atomicAdvance(matched)
 }
 ```
 
 **How it works and pitfalls:**
-- Session-level `ForbidOldPasswords` serializes counter updates on one shared session handle, while standard HTTP session drivers load and save independent snapshots per request. An atomic database `UPDATE` on the user credential record prevents parallel requests and separate sessions from redeeming the same code twice.
+- Session-level `ForbidOldPasswords` serializes counter updates on one shared session handle, while standard HTTP session drivers load and save independent snapshots per request. An atomic database `UPDATE` conditioned on the user ID, credential version, and `totp_last_counter < $1` enforces single use per matched time step across parallel requests and separate sessions, and invalidates in-flight claims if the secret rotates.
 
 ## 3. Custom `OnChallenge` responder for browser and JSON routes
 
@@ -111,14 +113,14 @@ func MountProtected[U laravelgoogle2fa.TwoFactorUser](route *routing.Router, sho
 		},
 	}
 
-	route.Middleware(auth.Authenticate{}, guard).Get("/settings/security", show)
+	route.Middleware(auth.Authenticate{}, guard).Any("/settings/security", show)
 }
 ```
 
 **Status codes passed in `ChallengeContext`:**
-- `GET` request with no OTP -> `200 OK` (`OTPStatusEmpty`), so browser challenge forms render cleanly.
+- `GET` request (whether OTP is empty or invalid) -> `200 OK`, so browser challenge forms render cleanly.
 - Non-`GET` request with an empty or missing OTP -> `400 Bad Request` (`OTPStatusEmpty`, `CannotBeEmpty` message).
-- Any request with a wrong OTP -> `422 Unprocessable Entity` (`OTPStatusInvalid`, `WrongOTP` message).
+- Non-`GET` request with a wrong OTP -> `422 Unprocessable Entity` (`OTPStatusInvalid`, `WrongOTP` message).
 
 Always include `Cache-Control: no-store` on custom challenge responses so proxies and browsers do not cache 2FA prompts or error states.
 
@@ -157,6 +159,9 @@ curl -X POST https://app.example.com/api/keys/revoke-all \
   -H 'Accept: application/json' \
   -d '{"one_time_password":"123456"}'
 ```
+
+**How it works and pitfalls:**
+- `StatelessMiddleware` ignores session storage, so `ForbidOldPasswords` does not apply in stateless mode: each request is checked against the currently eligible window steps without recording previously used codes. When an API endpoint requires single-use replay protection, persist the matched step atomically on the user credential record as shown in Recipe 2.
 
 ## 5. Remember-me login binding with `LoginViaRememberUser`
 

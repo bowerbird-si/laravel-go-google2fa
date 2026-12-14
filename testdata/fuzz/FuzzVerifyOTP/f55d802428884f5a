@@ -1,0 +1,10 @@
+go test fuzz v1
+string("0")
+string("")
+uint64(64)
+uint64(60)
+uint64(0)
+byte('\x01')
+byte('\x00')
+bool(true)
+bool(false)

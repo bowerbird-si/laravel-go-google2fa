@@ -116,6 +116,16 @@ func assertCleared(t *testing.T, a *laravelgoogle2fa.Authenticator, store larave
 	}
 }
 
+func assertApprovalExpired(t *testing.T, a *laravelgoogle2fa.Authenticator, store laravelgoogle2fa.TwoFactorSession) {
+	t.Helper()
+	_, passed := store.GetBool(a.SessionKey(laravelgoogle2fa.SessionAuthPassed))
+	_, when := store.GetUint64(a.SessionKey(laravelgoogle2fa.SessionAuthTime))
+	_, bound := store.GetString(a.SessionKey(laravelgoogle2fa.SessionAuthBinding))
+	if passed || when || !bound {
+		t.Errorf("unexpected expired state: passed=%t time=%t binding=%t", passed, when, bound)
+	}
+}
+
 // TestAuthenticatorLifetime checks missing time, the minute boundary, keep-alive and clock rollback.
 func TestAuthenticatorLifetime(t *testing.T) {
 	for _, tc := range []struct {
@@ -145,7 +155,7 @@ func TestAuthenticatorLifetime(t *testing.T) {
 				t.Fatalf("cached approval: %v, %v", pass, err)
 			}
 			if tc.expired {
-				assertCleared(t, a, store)
+				assertApprovalExpired(t, a, store)
 			} else {
 				want := uint64(fixtureNow)
 				if tc.keepAlive {
@@ -301,4 +311,183 @@ func TestLaravelSessionStoreConcurrentAdvance(t *testing.T) {
 	if !store.AdvanceUint64IfGreater("otp.last", math.MaxUint64) || store.AdvanceUint64IfGreater("otp.last", 1) {
 		t.Fatal("counter advancement did not preserve the maximum uint64")
 	}
+}
+
+// TestAuthenticatorExpiryPreservesReplayCounter verifies that lifetime expiry and
+// missing auth_time expire approval without discarding the consumed step counter.
+func TestAuthenticatorExpiryPreservesReplayCounter(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		missing bool
+		now     uint64
+	}{
+		{name: "elapsed lifetime within wide window", now: fixtureNow + 120},
+		{name: "missing auth_time", missing: true, now: fixtureNow},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := service(t, func(c *laravelgoogle2fa.Config) {
+				c.Lifetime = 1
+				c.Window = 6
+				c.ForbidOldPasswords = true
+			})
+			store := new(laravelgoogle2fa.MemorySessionStore)
+			a := laravelgoogle2fa.Boot(svc, store)
+
+			consumedCode := currentOTP(t, svc, secretA)
+			if status, err := a.CheckOTP("subject", secretA, consumedCode, fixtureNow); status != laravelgoogle2fa.OTPStatusValid || err != nil {
+				t.Fatalf("initial CheckOTP: %v, %v", status, err)
+			}
+			if tc.missing {
+				store.Forget(a.SessionKey(laravelgoogle2fa.SessionAuthTime))
+			}
+
+			// Trigger expiry.
+			if valid, err := a.TwoFactorAuthStillValid("subject", secretA, tc.now); valid || err != nil {
+				t.Fatalf("expected expiry: valid=%v err=%v", valid, err)
+			}
+			assertApprovalExpired(t, a, store)
+			if _, ok := store.GetUint64(a.SessionKey(laravelgoogle2fa.SessionOTPTimestamp)); !ok {
+				t.Fatal("approval expiry erased otp_timestamp")
+			}
+
+			// Re-submitting the already-consumed step (still inside window=6) must fail.
+			if status, err := a.CheckOTP("subject", secretA, consumedCode, tc.now); status != laravelgoogle2fa.OTPStatusInvalid || err != nil {
+				t.Fatalf("replayed consumed step after expiry: %v, %v", status, err)
+			}
+
+			// Submitting a strictly newer step succeeds and re-approves the session.
+			newerCode, err := svc.Google2FA().OATHTOTPAtUnix(secretA, int64(fixtureNow+30))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status, err := a.CheckOTP("subject", secretA, newerCode, tc.now); status != laravelgoogle2fa.OTPStatusValid || err != nil {
+				t.Fatalf("newer step after expiry: %v, %v", status, err)
+			}
+		})
+	}
+}
+
+// TestSessionStoreRejectsCorruptCounters verifies that malformed, wrong-typed,
+// overflowing, or imprecise stored counters fail closed instead of looking absent.
+func TestSessionStoreRejectsCorruptCounters(t *testing.T) {
+	const key = "google2fa.otp_timestamp"
+
+	// LaravelSessionStore corrupt values fail closed.
+	for _, tc := range []struct {
+		name  string
+		value any
+	}{
+		{"malformed string", "not-a-number"},
+		{"negative string", "-5"},
+		{"overflow string", "18446744073709551616"},
+		{"fractional float", 12.5},
+		{"negative float", -1.0},
+		{"imprecise float above 2^53", float64(uint64(1)<<53 + 2)},
+		{"boolean", true},
+		{"explicit nil", nil},
+		{"object", map[string]any{"step": 1}},
+	} {
+		t.Run("laravel/"+tc.name, func(t *testing.T) {
+			s := session.New("", nil)
+			s.Put(key, tc.value)
+			store := laravelgoogle2fa.NewLaravelSessionStore(s)
+			if _, ok := store.GetUint64(key); ok {
+				t.Fatalf("GetUint64 accepted corrupt value %#v", tc.value)
+			}
+			if store.AdvanceUint64IfGreater(key, 999) {
+				t.Fatalf("AdvanceUint64IfGreater overwrote corrupt value %#v", tc.value)
+			}
+			svc := service(t, func(c *laravelgoogle2fa.Config) { c.ForbidOldPasswords = true })
+			a := laravelgoogle2fa.Boot(svc, store)
+			code := currentOTP(t, svc, secretA)
+			if _, ok, err := a.VerifyGoogle2FA(secretA, code, fixtureNow); ok || !errors.Is(err, laravelgoogle2fa.ErrCorruptSessionCounter) {
+				t.Fatalf("VerifyGoogle2FA got (%v, %v), want ErrCorruptSessionCounter", ok, err)
+			}
+			if status, err := a.CheckOTP("subject", secretA, code, fixtureNow); status != laravelgoogle2fa.OTPStatusInvalid || !errors.Is(err, laravelgoogle2fa.ErrCorruptSessionCounter) {
+				t.Fatalf("CheckOTP got (%v, %v), want ErrCorruptSessionCounter", status, err)
+			}
+		})
+	}
+
+	// Legacy exact JSON integer (<= 2^53) in LaravelSessionStore migrates cleanly.
+	s := session.New("", nil)
+	s.Put(key, float64(42))
+	lstore := laravelgoogle2fa.NewLaravelSessionStore(s)
+	if got, ok := lstore.GetUint64(key); !ok || got != 42 {
+		t.Fatalf("legacy exact integer = (%d, %v), want (42, true)", got, ok)
+	}
+	if lstore.AdvanceUint64IfGreater(key, 42) {
+		t.Fatal("legacy counter accepted equal step")
+	}
+	if !lstore.AdvanceUint64IfGreater(key, 43) {
+		t.Fatal("legacy counter rejected strictly greater step")
+	}
+	if raw, ok := lstore.GetString(key); !ok || raw != "43" {
+		t.Fatalf("migrated counter = (%q, %v), want (\"43\", true)", raw, ok)
+	}
+
+	// MemorySessionStore wrong-typed entry fails closed.
+	mstore := new(laravelgoogle2fa.MemorySessionStore)
+	mstore.PutString(key, "100")
+	if mstore.AdvanceUint64IfGreater(key, 200) {
+		t.Fatal("MemorySessionStore overwrote string entry as absent counter")
+	}
+	svc := service(t, func(c *laravelgoogle2fa.Config) { c.ForbidOldPasswords = true })
+	a := laravelgoogle2fa.Boot(svc, mstore)
+	if status, err := a.CheckOTP("subject", secretA, currentOTP(t, svc, secretA), fixtureNow); status != laravelgoogle2fa.OTPStatusInvalid || !errors.Is(err, laravelgoogle2fa.ErrCorruptSessionCounter) {
+		t.Fatalf("MemorySessionStore CheckOTP got (%v, %v), want ErrCorruptSessionCounter", status, err)
+	}
+}
+
+// TestAuthenticatorUninitializedAndNilGuards verifies that zero-value services,
+// nil stores, empty subjects, and typed-nil users fail closed.
+func TestAuthenticatorUninitializedAndNilGuards(t *testing.T) {
+	store := new(laravelgoogle2fa.MemorySessionStore)
+	zeroSvc := &laravelgoogle2fa.Service{}
+	code := currentOTP(t, service(t), secretA)
+
+	for _, tc := range []struct {
+		name string
+		auth *laravelgoogle2fa.Authenticator
+		want error
+	}{
+		{"zero Service stateful", laravelgoogle2fa.Boot(zeroSvc, store), laravelgoogle2fa.ErrUninitializedService},
+		{"zero Service stateless", laravelgoogle2fa.BootStateless(zeroSvc), laravelgoogle2fa.ErrUninitializedService},
+		{"nil Service", laravelgoogle2fa.Boot(nil, store), laravelgoogle2fa.ErrUninitializedService},
+		{"nil stateful store", laravelgoogle2fa.Boot(service(t), nil), laravelgoogle2fa.ErrNilSession},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if pass, err := tc.auth.IsAuthenticated("subject", secretA, code, fixtureNow); pass || !errors.Is(err, tc.want) {
+				t.Fatalf("IsAuthenticated got (%v, %v), want (false, %v)", pass, err, tc.want)
+			}
+			if pass, err := tc.auth.CanPassWithoutCheckingOTP("subject", secretA, fixtureNow); pass || !errors.Is(err, tc.want) {
+				t.Fatalf("CanPassWithoutCheckingOTP got (%v, %v), want (false, %v)", pass, err, tc.want)
+			}
+			if status, err := tc.auth.CheckOTP("subject", secretA, code, fixtureNow); status != laravelgoogle2fa.OTPStatusInvalid || !errors.Is(err, tc.want) {
+				t.Fatalf("CheckOTP got (%v, %v), want (invalid, %v)", status, err, tc.want)
+			}
+			if !tc.auth.PasswordExpired(fixtureNow) {
+				t.Fatal("PasswordExpired should fail closed")
+			}
+		})
+	}
+
+	// Empty subject fails closed.
+	a := laravelgoogle2fa.Boot(service(t), store)
+	if err := a.Login("", secretA, fixtureNow); !errors.Is(err, laravelgoogle2fa.ErrEmptySubject) {
+		t.Fatalf("Login empty subject = %v, want ErrEmptySubject", err)
+	}
+	if status, err := a.CheckOTP("", secretA, code, fixtureNow); status != laravelgoogle2fa.OTPStatusInvalid || !errors.Is(err, laravelgoogle2fa.ErrEmptySubject) {
+		t.Fatalf("CheckOTP empty subject = (%v, %v), want ErrEmptySubject", status, err)
+	}
+
+	// Typed-nil user clears stale approval without panicking.
+	if err := a.Login("subject", secretA, fixtureNow); err != nil {
+		t.Fatal(err)
+	}
+	var typedNil *fixtureUser
+	if ok, err := a.LoginViaRememberUser(true, typedNil, fixtureNow); ok || err != nil {
+		t.Fatalf("LoginViaRememberUser(typedNil) = (%v, %v), want (false, nil)", ok, err)
+	}
+	assertCleared(t, a, store)
 }

@@ -170,6 +170,7 @@ tests = [
   "laravelgoogle2fa/middleware_test.go::TestSessionMiddlewareInvalidation",
   "laravelgoogle2fa/middleware_test.go::TestStatelessMiddlewareBodyInput",
   "laravelgoogle2fa/middleware_test.go::TestMiddlewareChallengeResponder",
+  "laravelgoogle2fa/middleware_test.go::TestMiddlewareEmptySubjectFailsClosed",
 ]
 core = true
 
@@ -186,7 +187,7 @@ core = false
 
 [[ability]]
 id = "security.strict_base32_bounds_and_uri_validation"
-upstream = "Unbounded secret length, window, digits and period, permissive non-canonical Base32 trailing bits, PHP empty('0') prefix omission, unchecked otpauth:// URI inputs, negative time-steps, and 32-bit pack('N*', 0, $counter) encoding"
+upstream = "Base32 validation, secret/window/digit/period bounds, prefix encoding, counter width, timestamp bounds, and provisioning URI validation"
 status = "diverged"
 reason = "Go caps secret and window lengths, validates period and digits, checks canonical Base32, encodes the prefix '0', uses full 64-bit counters, rejects negative Unix seconds, and validates and normalizes provisioning URI inputs."
 tests = [
@@ -225,13 +226,17 @@ core = false
 
 [[ability]]
 id = "laravel.fail_closed_session_and_body_input"
-upstream = "Google2FA::passwordExpired treating a missing auth_time as fresh, unbound auth_passed session approval, and Input reading one_time_password from the query string as well as the body"
+upstream = "Session approval binding, lifetime expiry and replay-counter retention, empty subject checks, and OTP request-body input handling"
 status = "diverged"
-reason = "Go requires bound approval and a timestamp for finite lifetimes, requires an active session in stateful mode, and accepts OTP input only from a successfully parsed request body."
+reason = "Go requires a non-empty subject, bound approval and a timestamp for finite lifetimes (retaining the credential-bound replay counter on expiry), fails closed on corrupted counters or uninitialized services, requires an active session in stateful mode, and accepts OTP input only from a successfully parsed request body."
 tests = [
   "laravelgoogle2fa/middleware_test.go::TestSessionMiddlewareInvalidation",
   "laravelgoogle2fa/middleware_test.go::TestStatelessMiddlewareBodyInput",
   "laravelgoogle2fa/middleware_test.go::TestMiddlewareNegativeClock",
+  "laravelgoogle2fa/middleware_test.go::TestMiddlewareEmptySubjectFailsClosed",
   "laravelgoogle2fa/authenticator_test.go::TestAuthenticatorLifetime",
+  "laravelgoogle2fa/authenticator_test.go::TestAuthenticatorExpiryPreservesReplayCounter",
+  "laravelgoogle2fa/authenticator_test.go::TestSessionStoreRejectsCorruptCounters",
+  "laravelgoogle2fa/authenticator_test.go::TestAuthenticatorUninitializedAndNilGuards",
 ]
 core = false

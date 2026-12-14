@@ -7,7 +7,9 @@ Map `pragmarx/google2fa` v9.1.0 and `pragmarx/google2fa-laravel` v3.0.1 calls, c
 | PHP (`PragmaRX\Google2FA\Google2FA`) | Go (`github.com/bowerbird-si/laravel-go-google2fa`) |
 | --- | --- |
 | `new Google2FA()` | `google2fa.Default()` or `google2fa.New(opts...)` |
-| `generateSecretKey($length = 32, $prefix = '')` | `GenerateDefaultSecretKey()` / `GenerateSecretKey(length)` / `GenerateSecretKeyWithPrefix(length, prefix)` |
+| `generateSecretKey($length = 32, $prefix = '')` | `GenerateDefaultSecretKey()` (`32` chars) / `GenerateSecretKey(length)` / `GenerateSecretKeyWithPrefix(length, prefix)` |
+| `generateBase32RandomKey($length = 16, $prefix = '')` | `GenerateSecretKey(16)` / `GenerateSecretKeyWithPrefix(length, prefix)` (`GenerateDefaultSecretKey()` uses 32 chars) |
+| `setSecret($secret)` / `getSecret()` | `WithSecret(secret)` / `HasSecret()` (no raw getter; stored secrets are redacted in `String`, `GoString`, and `LogValue`) |
 | `base32Decode($secret)` | `engine.Base32Decode(secret)` |
 | `toBase32($string)` | `google2fa.ToBase32(bytes)` / `google2fa.Base32Encode(bytes)` |
 | `removeInvalidChars($string)` | `google2fa.RemoveInvalidChars(input)` |
@@ -17,7 +19,7 @@ Map `pragmarx/google2fa` v9.1.0 and `pragmarx/google2fa-laravel` v3.0.1 calls, c
 | `getCurrentOtp($secret)` | `engine.GetCurrentOTP(secret)` |
 | `verifyKey($secret, $key, $window, $timestamp)` | `engine.VerifyKey(secret, code)` / `engine.VerifyKeyAt(secret, code, t)` / `engine.VerifyKeyWithWindow(secret, code, window, unixSecs)` |
 | `verify($key, $secret)` | `engine.Verify(code, secret)` |
-| `verifyKeyNewer($secret, $key, $oldTimestamp, $window, $timestamp)` | `engine.VerifyKeyNewer(secret, code, oldTimestamp, window)` / `engine.VerifyKeyNewerAt(...)` / `engine.VerifyAtCounter(...)` |
+| `verifyKeyNewer($secret, $key, $oldTimestamp, $window, $timestamp)` | `engine.VerifyKeyNewer(secret, code, oldTimestamp, window)` / `engine.VerifyKeyNewerAt(...)` / `engine.VerifyAtCounter(secret, code, window, counter, oldCounter)` |
 | `getQRCodeUrl($company, $holder, $secret)` | `engine.GetQRCodeURL(company, holder, secret)` |
 | `setAlgorithm($alg)` / `getAlgorithm()` | `WithAlgorithm(alg)` / `WithAlgorithmString(s)` / `engine.Algorithm()` |
 | `setOneTimePasswordLength($len)` | `WithOTPLength(digits)` / `engine.OTPLength()` |
@@ -30,6 +32,7 @@ Map `pragmarx/google2fa` v9.1.0 and `pragmarx/google2fa-laravel` v3.0.1 calls, c
 | PHP (`pragmarx/google2fa-laravel`) | Go (`github.com/bowerbird-si/laravel-go-google2fa/laravelgoogle2fa`) |
 | --- | --- |
 | `config/google2fa.php` | `laravelgoogle2fa.Config` (defaulted by `DefaultConfig()` and `OTP_*` env vars) |
+| `config/google2fa.php` (`auth`, `guard`) | Route middleware order: attach `auth.Session[User]{}` or `auth.Via(...)` before `Middleware[User]{}` or `StatelessMiddleware[User]{}` |
 | `ServiceProvider` | `laravelgoogle2fa.New(configure...)` in `laravel.Options.Packages` |
 | `Facade` (`Google2FA::...`) | `laravelgoogle2fa.From(ctx)` returning `*laravelgoogle2fa.Service` |
 | `Middleware` | `laravelgoogle2fa.Middleware[User]{}` |
