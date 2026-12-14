@@ -446,6 +446,10 @@ func TestAuthenticatorUninitializedAndNilGuards(t *testing.T) {
 	zeroSvc := &laravelgoogle2fa.Service{}
 	code := currentOTP(t, service(t), secretA)
 
+	var typedNilMem *laravelgoogle2fa.MemorySessionStore
+	var typedNilLaravel *laravelgoogle2fa.LaravelSessionStore
+	disabledSvc := service(t, func(c *laravelgoogle2fa.Config) { c.Enabled = false })
+
 	for _, tc := range []struct {
 		name string
 		auth *laravelgoogle2fa.Authenticator
@@ -455,8 +459,14 @@ func TestAuthenticatorUninitializedAndNilGuards(t *testing.T) {
 		{"zero Service stateless", laravelgoogle2fa.BootStateless(zeroSvc), laravelgoogle2fa.ErrUninitializedService},
 		{"nil Service", laravelgoogle2fa.Boot(nil, store), laravelgoogle2fa.ErrUninitializedService},
 		{"nil stateful store", laravelgoogle2fa.Boot(service(t), nil), laravelgoogle2fa.ErrNilSession},
+		{"typed-nil MemorySessionStore", laravelgoogle2fa.Boot(service(t), typedNilMem), laravelgoogle2fa.ErrNilSession},
+		{"typed-nil LaravelSessionStore", laravelgoogle2fa.Boot(service(t), typedNilLaravel), laravelgoogle2fa.ErrNilSession},
+		{"LaravelSessionStore wrapping nil session", laravelgoogle2fa.Boot(service(t), laravelgoogle2fa.NewLaravelSessionStore(nil)), laravelgoogle2fa.ErrNilSession},
+		{"typed-nil store with disabled service", laravelgoogle2fa.Boot(disabledSvc, typedNilMem), laravelgoogle2fa.ErrNilSession},
+		{"nil-session store with disabled service", laravelgoogle2fa.Boot(disabledSvc, laravelgoogle2fa.NewLaravelSessionStore(nil)), laravelgoogle2fa.ErrNilSession},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			tc.auth.Logout()
 			if pass, err := tc.auth.IsAuthenticated("subject", secretA, code, fixtureNow); pass || !errors.Is(err, tc.want) {
 				t.Fatalf("IsAuthenticated got (%v, %v), want (false, %v)", pass, err, tc.want)
 			}

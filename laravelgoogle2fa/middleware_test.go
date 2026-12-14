@@ -371,6 +371,60 @@ func TestMiddlewareEmptySubjectFailsClosed(t *testing.T) {
 	}
 }
 
+// TestMiddlewareUninitializedServiceFailsClosed ensures a zero-value Service
+// registered directly in the container fails closed on both middleware variants,
+// while an explicitly disabled service built with NewService permits access.
+type zeroServicePackage struct{}
+
+func (zeroServicePackage) Register(app *laravel.Registrar) error {
+	app.Services(&laravelgoogle2fa.Service{})
+	return nil
+}
+
+func TestMiddlewareUninitializedServiceFailsClosed(t *testing.T) {
+	var reached bool
+	options := appOptions(zeroServicePackage{}, nil)
+	options.Routes.Bare = func(route *routing.Router, _ *config.Config) {
+		handler := func(*web.Request) *web.Response {
+			reached = true
+			return web.NoContent()
+		}
+		route.Middleware(
+			middleware.StartSession{Store: session.NewMemoryStore(time.Hour)},
+			fixtureGuard(),
+			laravelgoogle2fa.Middleware[fixtureUser]{},
+		).Get("/stateful", handler)
+		route.Middleware(
+			fixtureGuard(),
+			laravelgoogle2fa.StatelessMiddleware[fixtureUser]{},
+		).Post("/stateless", handler)
+	}
+	b := browser{app: mustApp(t, options), cookies: make(map[string]*http.Cookie)}
+	requireStatus(t, b.request(http.MethodGet, "/stateful", "", ""), http.StatusInternalServerError)
+	requireStatus(t, b.request(http.MethodPost, "/stateless", "", ""), http.StatusInternalServerError)
+	if reached {
+		t.Fatal("protected handler ran with an uninitialized zero-value Service")
+	}
+
+	// Explicitly disabled service created via Package/NewService still passes.
+	disabledOpts := appOptions(clockedPackage(func(c *laravelgoogle2fa.Config) { c.Enabled = false }), nil)
+	disabledOpts.Routes.Bare = func(route *routing.Router, _ *config.Config) {
+		handler := func(*web.Request) *web.Response { return web.NoContent() }
+		route.Middleware(
+			middleware.StartSession{Store: session.NewMemoryStore(time.Hour)},
+			fixtureGuard(),
+			laravelgoogle2fa.Middleware[fixtureUser]{},
+		).Get("/stateful", handler)
+		route.Middleware(
+			fixtureGuard(),
+			laravelgoogle2fa.StatelessMiddleware[fixtureUser]{},
+		).Post("/stateless", handler)
+	}
+	db := browser{app: mustApp(t, disabledOpts), cookies: make(map[string]*http.Cookie)}
+	requireStatus(t, db.request(http.MethodGet, "/stateful", "", ""), http.StatusNoContent)
+	requireStatus(t, db.request(http.MethodPost, "/stateless", "", ""), http.StatusNoContent)
+}
+
 func fixtureGuard() web.Middleware {
 	return auth.Via(func(*web.Request) (*fixtureUser, error) {
 		return &fixtureUser{id: "a", secret: secretA}, nil

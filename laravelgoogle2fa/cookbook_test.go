@@ -12,9 +12,7 @@ import (
 	laravel "go.laravel.com"
 	"go.laravel.com/auth"
 	"go.laravel.com/config"
-	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
-	"go.laravel.com/session"
 	"go.laravel.com/web"
 
 	"github.com/bowerbird-si/laravel-go-google2fa"
@@ -90,36 +88,38 @@ func TestCookbookCustomChallengeAndStatelessRoutes(t *testing.T) {
 	}), nil)
 	opts.Users = []laravel.UserProvider{laravel.Users[fixtureUser](users)}
 	opts.Logger = slog.New(slog.NewTextHandler(t.Output(), nil))
-	opts.Routes.Bare = func(route *routing.Router, _ *config.Config) {
-		webGroup := route.Middleware(
-			middleware.StartSession{Store: session.NewMemoryStore(time.Hour)},
-			auth.Session[fixtureUser]{},
-		)
-		webGroup.Post("/login", func(r *web.Request) *web.Response {
+	opts.Middleware = func(m *laravel.Middleware, _ *config.Config) {
+		m.Web.Append(auth.Session[fixtureUser]{})
+	}
+	opts.Routes.Web = func(route *routing.Router, _ *config.Config) {
+		route.Get("/login", func(r *web.Request) *web.Response {
 			if err := auth.Login(r, &user, false); err != nil {
 				return web.Fail(err)
 			}
 			return web.NoContent()
 		})
 		guard := laravelgoogle2fa.Middleware[fixtureUser]{
-			OnChallenge: func(_ *web.Request, ctx laravelgoogle2fa.ChallengeContext) *web.Response {
+			OnChallenge: func(r *web.Request, ctx laravelgoogle2fa.ChallengeContext) *web.Response {
 				if ctx.WantsJSON {
 					return web.JSON(map[string]any{
 						"status":  ctx.OTPStatus,
 						"message": ctx.Message,
 					}).WithStatus(ctx.Status).WithHeader("Cache-Control", "no-store")
 				}
-				body := `<form method="post"><p>` + html.EscapeString(ctx.Message) +
+				body := `<form method="post"><input type="hidden" name="_token" value="` +
+					html.EscapeString(r.Session().Token()) + `"><p>` +
+					html.EscapeString(ctx.Message) +
 					`</p><input name="one_time_password" inputmode="numeric" autocomplete="one-time-code"></form>`
 				return web.HTML(body).
 					WithStatus(ctx.Status).
 					WithHeader("Cache-Control", "no-store")
 			},
 		}
-		webGroup.Middleware(auth.Authenticate{}, guard).Any("/settings/security", func(_ *web.Request) *web.Response {
+		route.Middleware(auth.Authenticate{}, guard).Any("/settings/security", func(_ *web.Request) *web.Response {
 			return web.Text("security settings")
 		})
-
+	}
+	opts.Routes.API = func(route *routing.Router, _ *config.Config) {
 		apiGuard := func(_ *web.Request) (*fixtureUser, error) {
 			u := user
 			return &u, nil
@@ -127,32 +127,46 @@ func TestCookbookCustomChallengeAndStatelessRoutes(t *testing.T) {
 		route.Middleware(
 			auth.Via(apiGuard),
 			laravelgoogle2fa.StatelessMiddleware[fixtureUser]{},
-		).Post("/api/keys/revoke-all", func(_ *web.Request) *web.Response {
+		).Post("/keys/revoke-all", func(_ *web.Request) *web.Response {
 			return web.Text("revoked")
 		})
 	}
 	app := mustApp(t, opts)
 
-	// Recipe 3: HTML challenge on GET returns 200 with Cache-Control: no-store,
-	// POST with wrong OTP returns 422, POST with valid OTP approves the session,
-	// and a subsequent GET reaches the protected route without re-prompting.
+	// Recipe 3: Full Web middleware stack (including CSRF): GET renders HTML form with
+	// _token and Cache-Control: no-store, POST with wrong OTP returns 422, POST with
+	// valid OTP approves the session, and a subsequent GET reaches the protected route.
 	client := &browser{app: app, cookies: map[string]*http.Cookie{}}
-	requireStatus(t, client.request(http.MethodPost, "/login", "", ""), http.StatusNoContent)
+	requireStatus(t, client.request(http.MethodGet, "/login", "", ""), http.StatusNoContent)
 	rec := client.request(http.MethodGet, "/settings/security", "", "")
 	requireStatus(t, rec, http.StatusOK)
 	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
 		t.Fatalf("Cache-Control = %q, want no-store", got)
 	}
-	if !strings.Contains(rec.Body.String(), `<input name="one_time_password"`) {
-		t.Fatalf("expected HTML challenge form, got %q", rec.Body.String())
+	formHTML := rec.Body.String()
+	const tokenPrefix = `name="_token" value="`
+	start := strings.Index(formHTML, tokenPrefix)
+	if start < 0 {
+		t.Fatalf("expected CSRF _token input in challenge form, got %q", formHTML)
+	}
+	rest := formHTML[start+len(tokenPrefix):]
+	end := strings.IndexByte(rest, '"')
+	if end <= 0 {
+		t.Fatalf("malformed _token input in challenge form")
+	}
+	csrfToken := rest[:end]
+	if !strings.Contains(formHTML, `<input name="one_time_password"`) {
+		t.Fatalf("expected HTML challenge form, got %q", formHTML)
 	}
 
 	code, err := google2fa.Default().OATHTOTPAt(secret, fixed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireStatus(t, client.request(http.MethodPost, "/settings/security", "application/x-www-form-urlencoded", "one_time_password=000000"), http.StatusUnprocessableEntity)
-	approved := client.request(http.MethodPost, "/settings/security", "application/x-www-form-urlencoded", "one_time_password="+code)
+	requireStatus(t, client.request(http.MethodPost, "/settings/security", "application/x-www-form-urlencoded",
+		"_token="+csrfToken+"&one_time_password=000000"), http.StatusUnprocessableEntity)
+	approved := client.request(http.MethodPost, "/settings/security", "application/x-www-form-urlencoded",
+		"_token="+csrfToken+"&one_time_password="+code)
 	requireStatus(t, approved, http.StatusOK)
 	if approved.Body.String() != "security settings" {
 		t.Fatalf("approved POST body = %q, want security settings", approved.Body.String())

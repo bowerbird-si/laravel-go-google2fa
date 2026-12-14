@@ -90,7 +90,7 @@ route.Middleware(
 				WithHeader("Cache-Control", "no-store")
 		},
 	},
-).Get("/account", showAccount)
+).Any("/account", showAccount)
 
 route.Middleware(
 	auth.Via(apiGuard),

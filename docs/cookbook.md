@@ -97,7 +97,7 @@ import (
 
 func MountProtected[U laravelgoogle2fa.TwoFactorUser](route *routing.Router, show web.Handler) {
 	guard := laravelgoogle2fa.Middleware[U]{
-		OnChallenge: func(_ *web.Request, ctx laravelgoogle2fa.ChallengeContext) *web.Response {
+		OnChallenge: func(r *web.Request, ctx laravelgoogle2fa.ChallengeContext) *web.Response {
 			if ctx.WantsJSON {
 				return web.JSON(map[string]any{
 					"status":  ctx.OTPStatus,
@@ -105,7 +105,9 @@ func MountProtected[U laravelgoogle2fa.TwoFactorUser](route *routing.Router, sho
 				}).WithStatus(ctx.Status).WithHeader("Cache-Control", "no-store")
 			}
 
-			body := `<form method="post"><p>` + html.EscapeString(ctx.Message) +
+			body := `<form method="post"><input type="hidden" name="_token" value="` +
+				html.EscapeString(r.Session().Token()) + `"><p>` +
+				html.EscapeString(ctx.Message) +
 				`</p><input name="one_time_password" inputmode="numeric" autocomplete="one-time-code"></form>`
 			return web.HTML(body).
 				WithStatus(ctx.Status).

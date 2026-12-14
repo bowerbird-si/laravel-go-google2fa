@@ -69,7 +69,7 @@ func parseSessionUint64(raw any) (uint64, bool) {
 		}
 		return uint64(v), true
 	case float64:
-		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > maxExactFloat64 || math.Trunc(v) != v {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v >= maxExactFloat64 || math.Trunc(v) != v {
 			return 0, false
 		}
 		return uint64(v), true

@@ -20,6 +20,7 @@ Map `pragmarx/google2fa` v9.1.0 and `pragmarx/google2fa-laravel` v3.0.1 calls, c
 | `verifyKey($secret, $key, $window, $timestamp)` | `engine.VerifyKey(secret, code)` / `engine.VerifyKeyAt(secret, code, t)` / `engine.VerifyKeyWithWindow(secret, code, window, unixSecs)` |
 | `verify($key, $secret)` | `engine.Verify(code, secret)` |
 | `verifyKeyNewer($secret, $key, $oldTimestamp, $window, $timestamp)` | `engine.VerifyKeyNewer(secret, code, oldTimestamp, window)` / `engine.VerifyKeyNewerAt(...)` / `engine.VerifyAtCounter(secret, code, window, counter, oldCounter)` |
+| `findValidOTP($secret, $key, $window, $startingTimestamp, $timestamp, $oldTimestamp)` | `engine.VerifyAtCounter(secret, code, window, counter, oldCounter)` (searches `[counter-window .. counter+window]` clamped to steps strictly greater than `oldCounter`) |
 | `getQRCodeUrl($company, $holder, $secret)` | `engine.GetQRCodeURL(company, holder, secret)` |
 | `setAlgorithm($alg)` / `getAlgorithm()` | `WithAlgorithm(alg)` / `WithAlgorithmString(s)` / `engine.Algorithm()` |
 | `setOneTimePasswordLength($len)` | `WithOTPLength(digits)` / `engine.OTPLength()` |
@@ -32,7 +33,7 @@ Map `pragmarx/google2fa` v9.1.0 and `pragmarx/google2fa-laravel` v3.0.1 calls, c
 | PHP (`pragmarx/google2fa-laravel`) | Go (`github.com/bowerbird-si/laravel-go-google2fa/laravelgoogle2fa`) |
 | --- | --- |
 | `config/google2fa.php` | `laravelgoogle2fa.Config` (defaulted by `DefaultConfig()` and `OTP_*` env vars) |
-| `config/google2fa.php` (`auth`, `guard`) | Route middleware order: attach `auth.Session[User]{}` or `auth.Via(...)` before `Middleware[User]{}` or `StatelessMiddleware[User]{}` |
+| `config/google2fa.php` (`auth`, `guard`) | Route middleware order: append `auth.Session[User]{}` to the web group and attach `auth.Authenticate{}` before `Middleware[User]{}`, or attach `auth.Via(...)` before `StatelessMiddleware[User]{}` |
 | `ServiceProvider` | `laravelgoogle2fa.New(configure...)` in `laravel.Options.Packages` |
 | `Facade` (`Google2FA::...`) | `laravelgoogle2fa.From(ctx)` returning `*laravelgoogle2fa.Service` |
 | `Middleware` | `laravelgoogle2fa.Middleware[User]{}` |

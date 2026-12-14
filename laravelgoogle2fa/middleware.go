@@ -57,6 +57,9 @@ func (m StatelessMiddleware[U]) Handle(r *web.Request, next web.Next) *web.Respo
 
 func handle[U TwoFactorUser](r *web.Request, next web.Next, stateless bool, onChallenge ChallengeResponder) *web.Response {
 	svc := From(r)
+	if !svc.isInitialized() {
+		return web.Fail(ErrUninitializedService)
+	}
 	hasSession := !stateless && r.HasSession()
 	a := BootStateless(svc)
 	if hasSession {

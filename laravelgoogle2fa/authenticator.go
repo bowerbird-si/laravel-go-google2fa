@@ -127,11 +127,28 @@ func BootStateless(svc *Service, stores ...TwoFactorSession) *Authenticator {
 	return Boot(svc, store).SetStateless(true)
 }
 
+func isNilSession(store TwoFactorSession) bool {
+	if store == nil {
+		return true
+	}
+	v := reflect.ValueOf(store)
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
+		if v.IsNil() {
+			return true
+		}
+	}
+	if ls, ok := store.(*LaravelSessionStore); ok && ls.session == nil {
+		return true
+	}
+	return false
+}
+
 func (a *Authenticator) validate() error {
 	if a == nil || !a.service.isInitialized() {
 		return ErrUninitializedService
 	}
-	if !a.stateless && a.session == nil {
+	if !a.stateless && isNilSession(a.session) {
 		return ErrNilSession
 	}
 	return nil
@@ -220,7 +237,7 @@ func (a *Authenticator) discardMismatchedBinding(binding string) {
 // expireApproval clears cached session approval while preserving the
 // credential binding and accepted replay counter for the same credential.
 func (a *Authenticator) expireApproval() {
-	if a == nil || a.stateless || a.session == nil {
+	if a == nil || a.stateless || isNilSession(a.session) {
 		return
 	}
 	a.session.Forget(a.SessionKey(SessionAuthPassed))
@@ -230,7 +247,7 @@ func (a *Authenticator) expireApproval() {
 // Logout clears all PHP OTP session state, including the account binding and
 // replay counter.
 func (a *Authenticator) Logout() {
-	if a == nil || a.stateless || a.session == nil {
+	if a == nil || a.stateless || isNilSession(a.session) {
 		return
 	}
 	a.session.Forget(a.SessionKey(SessionAuthPassed))
