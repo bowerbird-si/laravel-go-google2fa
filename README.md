@@ -1,7 +1,7 @@
 # laravel-go-google2fa
 
 <!-- kit:badges -->
-[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-go-google2fa/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-go-google2fa/actions/workflows/ci.yml) [![status: pre-release](https://img.shields.io/badge/status-pre--release-orange?style=flat)](#status-and-licence) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](https://github.com/bowerbird-si/laravel-go-google2fa/blob/main/docs/index.md) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%2096%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![Go 1.27](https://img.shields.io/badge/Go-1.27-blue?style=flat&logo=go)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-go-google2fa/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-go-google2fa/actions/workflows/ci.yml) [![status: pre-release](https://img.shields.io/badge/status-pre--release-orange?style=flat)](#status-and-licence) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](https://oss.bowerbird.si/go-google2fa/) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%2096%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![Go 1.27](https://img.shields.io/badge/Go-1.27-blue?style=flat&logo=go)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE)
 <!-- /kit:badges -->
 
 Go port of [`pragmarx/google2fa-laravel`](https://github.com/antonioribeiro/google2fa-laravel): RFC 6238 TOTP and RFC 4226 HOTP two-factor authentication for Go and Laravel for Go.
@@ -104,13 +104,14 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-google2fa/blob/main/d
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-31 tests · 96 PHP fixtures · 3 fuzz targets (counted by `kit readme`)
+34 tests · 96 PHP fixtures · 3 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
 ## Related packages
 
 - [`laravel-rust-google2fa`](https://github.com/bowerbird-si/laravel-rust-google2fa): the Rust version of this package.
+- [`laravel-go-qrcode`](https://github.com/bowerbird-si/laravel-go-qrcode) ([docs](https://oss.bowerbird.si/go-qrcode/)): render otpauth:// provisioning URIs as SVG or PNG QR codes.
 <!-- /kit:related -->
 
 ## Contributing
@@ -122,7 +123,7 @@ sure, open an issue first.
 
 ## Credits
 
-Based on [pragmarx/google2fa-laravel](https://github.com/antonioribeiro/google2fa-laravel). Its licence notice is in [NOTICE](NOTICE).
+Based on [pragmarx/google2fa](https://github.com/antonioribeiro/google2fa) and [pragmarx/google2fa-laravel](https://github.com/antonioribeiro/google2fa-laravel). Their licence notices are in [NOTICE](NOTICE).
 
 ## Status and licence
 

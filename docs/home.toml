@@ -1,0 +1,119 @@
+# The package's home page on oss.bowerbird.si (the docs site reads it at a pinned commit). The docs overview is
+# docs/index.md. Keep the claims in step with the README; every example here is checked against it.
+
+tagline = "Go port of pragmarx/google2fa-laravel: RFC 6238 TOTP and RFC 4226 HOTP two-factor authentication for Go."
+lead = "Go port of pragmarx/google2fa v9.1.0 and pragmarx/google2fa-laravel v3.0.1 verified against 96 PHP fixtures. Constant-time verification across the full window, crypto/rand secret generation, replay-safe counter tracking, and account-and-secret-bound Laravel for Go middleware."
+install = "go get github.com/bowerbird-si/laravel-go-google2fa"
+
+[[feature]]
+title = "RFC 6238 TOTP and RFC 4226 HOTP"
+text = "Matches PHP OTP codes, Base32 handling, and `otpauth://` URIs across 96 PHP fixtures with `SHA1`, `SHA256`, and `SHA512`, full 64-bit counters, and configurable 1 to 10 digits."
+
+[[feature]]
+title = "Constant-time verification"
+text = "Evaluates every window step with `crypto/subtle`, branchless Base32 encoding and decoding, and fixed-order dynamic truncation, then clears temporary secret and OTP buffers."
+
+[[feature]]
+title = "Replay-safe counter tracking"
+text = "`VerifyKeyNewer` and `VerifyKeyNewerAt` reject time steps at or below the last verified counter and return `(counter, ok, err)` for atomic database persistence or `ForbidOldPasswords`."
+
+[[feature]]
+title = "Strict Base32 and safe URIs"
+text = "Generates secrets from `crypto/rand`, rejects non-canonical trailing Base32 bits, control characters in `otpauth://` labels, secrets over 1,024 chars, and windows over 60 steps."
+
+[[feature]]
+title = "Bound Laravel for Go middleware"
+text = "Provides `laravelgoogle2fa.New`, `Middleware[User]`, and `StatelessMiddleware[User]` with SHA-256 `(user, secret)` session binding, body-only OTP reading, and `OnChallenge` responders."
+
+[[feature]]
+title = "Stdlib-only core package"
+text = "Import `github.com/bowerbird-si/laravel-go-google2fa` directly with zero third-party dependencies, 386 build support, and `WithClock` for deterministic tests."
+
+[[example]]
+title = "Generate, provision, and block replays"
+text = "Create a 160-bit Base32 secret, build an `otpauth://` URI, verify a TOTP code, and confirm replaying the same time step is rejected."
+lang = "go"
+code = '''
+engine, err := google2fa.New(google2fa.WithWindow(0))
+if err != nil {
+	return err
+}
+secret, err := engine.GenerateDefaultSecretKey()
+if err != nil {
+	return err
+}
+uri, err := engine.GetQRCodeURL("Acme Corp", "account-1", secret)
+if err != nil {
+	return err
+}
+_ = uri // Pass to a QR encoder; never log the URI or secret.
+
+now := time.Unix(1_700_000_000, 0)
+code, err := engine.OATHTOTPAt(secret, now)
+if err != nil {
+	return err
+}
+matched, ok, err := engine.VerifyKeyNewerAt(secret, code, nil, nil, now)
+if err != nil || !ok {
+	return err
+}
+// Replaying the same code at the same time step is rejected.
+_, replayed, err := engine.VerifyKeyNewerAt(secret, code, &matched, nil, now)
+'''
+
+[[example]]
+title = "Register in Laravel for Go"
+text = "Install `laravelgoogle2fa.New()` in `laravel.Options.Packages` to load `OTP_*` defaults and override settings per application."
+lang = "go"
+code = '''
+opts := laravel.Options{
+	Packages: []laravel.Package{
+		laravelgoogle2fa.New(func(cfg *laravelgoogle2fa.Config) {
+			cfg.Lifetime = 30
+			cfg.ForbidOldPasswords = true
+		}),
+	},
+}
+'''
+
+[[example]]
+title = "Protect web and API routes"
+text = "Attach `Middleware[User]` for session-backed browser routes with a custom challenge responder, or `StatelessMiddleware[User]` for per-request API endpoints."
+lang = "go"
+code = '''
+route.Middleware(
+	auth.Authenticate{},
+	laravelgoogle2fa.Middleware[User]{
+		OnChallenge: func(_ *web.Request, ctx laravelgoogle2fa.ChallengeContext) *web.Response {
+			return web.Text(ctx.Message).
+				WithStatus(ctx.Status).
+				WithHeader("Cache-Control", "no-store")
+		},
+	},
+).Get("/account", showAccount)
+
+route.Middleware(
+	auth.Via(apiGuard),
+	laravelgoogle2fa.StatelessMiddleware[User]{},
+).Post("/api/transfer", createTransfer)
+'''
+
+[[example]]
+title = "Deterministic session testing"
+text = "Test login, keep-alive expiration, and replay blocking with `Authenticator` and `MemorySessionStore`."
+lang = "go"
+code = '''
+cfg := laravelgoogle2fa.DefaultConfig()
+cfg.Lifetime = 1
+cfg.ForbidOldPasswords = true
+svc, _ := laravelgoogle2fa.NewService(cfg)
+
+store := new(laravelgoogle2fa.MemorySessionStore)
+a := laravelgoogle2fa.Boot(svc, store)
+
+const now uint64 = 1_700_000_000
+code, _ := svc.Google2FA().OATHTOTPAtUnix(secret, int64(now))
+status, _ := a.CheckOTP("user-1", secret, code, now)
+// status == laravelgoogle2fa.OTPStatusValid
+ok, _ := a.IsAuthenticated("user-1", secret, "", now+30)
+'''
