@@ -6,6 +6,20 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-14
+
+Requires `go.laravel.com` v0.3.0 (when importing `./laravelgoogle2fa`; the root `google2fa` package uses only the Go standard library).
+
 ### Added
 
-- The package scaffold.
+- Framework-free `google2fa` core package (Go stdlib only, 386-safe):
+  - RFC 4226 HOTP and RFC 6238 TOTP generation and verification (`SHA1`, `SHA256`, `SHA512`) with full 64-bit counters, configurable digit widths (`1..=10`), periods (`>= 1s`), and verification windows (`0..=60`).
+  - Constant-time verification across eligible window steps (`crypto/subtle`), branchless RFC 4648 Base32 encoding/decoding, strict canonical validation, and `crypto/rand` secret generation with prefix support.
+  - Replay-preventing `VerifyKeyNewer`, `VerifyKeyNewerAt`, `VerifyKeyNewerAtUnix`, and `VerifyAtCounter` returning `(matchedCounter, ok, err)`.
+  - RFC 3986 percent-encoded `otpauth://totp/...` provisioning URIs (`GetQRCodeURL`) with control-character and secret validation.
+  - Conformance suite verified against 96 PHP-generated fixtures (`pragmarx/google2fa` v9.1.0 / `pragmarx/google2fa-laravel` v3.0.1).
+- `laravelgoogle2fa` adapter package for Laravel for Go `v0.3.0`:
+  - `Package` registrar (`laravelgoogle2fa.New`), `Config` with fail-closed `OTP_*` environment parsing, and immutable `Service` (`From`, `ConfigFrom`).
+  - `Authenticator` (stateful and stateless) with domain-separated SHA-256 `(subject, secret)` session binding, atomic counter advancement on shared session handles, approval expiry that retains credential-bound replay history, fail-closed handling for unreadable counters, empty subjects, and uninitialized services, plus explicit `LoginViaRememberUser`.
+  - `Middleware[U]` and `StatelessMiddleware[U]` with body-only OTP extraction preserving `r.Body`, `Cache-Control: no-store` defaults, and customizable `OnChallenge` responders.
+- Threat model (`design/threat-model.md`), four native Go fuzz targets with committed corpora (`FuzzBase32Decode`, `FuzzVerifyOTP`, `FuzzQRCodeURL`, `FuzzOTPFromBody`), and full user documentation (`docs/`).
