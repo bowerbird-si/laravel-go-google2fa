@@ -5,7 +5,7 @@ Install `laravel-go-google2fa`, generate your first TOTP secret and provisioning
 ## Prerequisites
 
 - Go 1.27 or newer.
-- Laravel for Go `v0.3.0` if you use the `laravelgoogle2fa` adapter (the root `google2fa` package uses only the Go standard library).
+- Laravel for Go `v0.7.0` if you use the `laravelgoogle2fa` adapter (the root `google2fa` package uses only the Go standard library).
 
 ## Install
 
