@@ -56,6 +56,18 @@ func FuzzOTPFromBody(f *testing.F) {
 
 		otp, err := otpFromBody(wreq, DefaultOTPInput)
 		defer clear(otp)
+		if strings.HasPrefix(contentType, "multipart/form-data") {
+			parsed := web.NewRequest(httptest.NewRequest(http.MethodPost, target, bytes.NewReader(body)))
+			parsed.Header.Set("Content-Type", contentType)
+			parsed.SetLimits(web.Limits{Body: 8192, Uploads: 8192, Fields: 64, Files: 8})
+			if parsed.ParseInput() == nil {
+				got, parseErr := otpFromBody(parsed, DefaultOTPInput)
+				defer clear(got)
+				if parseErr != nil || err != nil || !bytes.Equal(got, otp) {
+					t.Fatal("pre-parsed multipart field differs")
+				}
+			}
+		}
 
 		// Empty request body must never yield an OTP from the query string.
 		if len(body) == 0 && err == nil && len(otp) != 0 {

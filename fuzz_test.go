@@ -60,6 +60,28 @@ func FuzzVerifyOTP(f *testing.F) {
 		if generate && window <= MaxWindow && (!replay || old < counter) && (!ok || err != nil) {
 			t.Fatalf("generated code did not verify: %v", err)
 		}
+		if window <= MaxWindow {
+			normalized := strings.Join(strings.FieldsFunc(code, func(r rune) bool { return r == ' ' || (r >= '\t' && r <= '\r') }), "")
+			end := counter + min(window, math.MaxUint64-counter)
+			var want uint64
+			found := false
+			for n := counter - min(counter, window); ; n++ {
+				expected, genErr := g.OATHHOTP(secret, n)
+				if genErr != nil {
+					break
+				}
+				if (!replay || n > old) && expected == normalized {
+					want, found = n, true
+					break
+				}
+				if n == end {
+					break
+				}
+			}
+			if ok != found || (found && (step != want || err != nil)) {
+				t.Fatalf("step %d/%t, want %d/%t", step, ok, want, found)
+			}
+		}
 		if err != nil || !ok {
 			return
 		}
@@ -82,6 +104,13 @@ func FuzzQRCodeURL(f *testing.F) {
 	g := mustNew(f, WithEnforceGoogleAuthenticatorCompatibility(false))
 	f.Fuzz(func(t *testing.T, company, holder, secret string) {
 		uri, err := g.GetQRCodeURL(company, holder, secret)
+		validLabel := func(s string) bool { return strings.IndexFunc(s, func(r rune) bool { return r < 32 || r == 127 }) < 0 }
+		if decoded, decodeErr := g.Base32Decode(secret); decodeErr == nil {
+			clear(decoded)
+			if validLabel(company) && validLabel(holder) && err != nil {
+				t.Fatal("valid provisioning input rejected")
+			}
+		}
 		if err != nil {
 			if uri != "" {
 				t.Fatal("error returned a provisioning URI")

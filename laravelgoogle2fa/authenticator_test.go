@@ -501,3 +501,44 @@ func TestAuthenticatorUninitializedAndNilGuards(t *testing.T) {
 	}
 	assertCleared(t, a, store)
 }
+
+func TestSharedSessionLifecycle(t *testing.T) {
+	svc := service(t, func(c *laravelgoogle2fa.Config) { c.Lifetime = 1 })
+	handle := session.New("", nil)
+	boot := func() *laravelgoogle2fa.Authenticator {
+		return laravelgoogle2fa.Boot(svc, laravelgoogle2fa.NewLaravelSessionStore(handle))
+	}
+	if err := boot().Login("first", secretA, fixtureNow); err != nil {
+		t.Fatal(err)
+	}
+	var workers sync.WaitGroup
+	for i := range 32 {
+		workers.Go(func() {
+			a := boot()
+			switch i % 4 {
+			case 0:
+				a.Logout()
+			case 1:
+				if _, err := a.TwoFactorAuthStillValid("first", secretA, fixtureNow+120); err != nil {
+					t.Error(err)
+				}
+			case 2:
+				if err := a.Login("first", secretB, fixtureNow); err != nil {
+					t.Error(err)
+				}
+			case 3:
+				if valid, err := a.TwoFactorAuthStillValid("second", secretB, fixtureNow); valid || err != nil {
+					t.Errorf("unrelated subject: %v %v", valid, err)
+				}
+			}
+		})
+	}
+	workers.Wait()
+	a := boot()
+	a.Logout()
+	for _, secret := range []string{secretA, secretB} {
+		if valid, err := a.TwoFactorAuthStillValid("first", secret, fixtureNow); valid || err != nil {
+			t.Fatalf("after logout: %v %v", valid, err)
+		}
+	}
+}

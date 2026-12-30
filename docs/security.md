@@ -34,3 +34,5 @@ Report security issues privately by following [SECURITY.md](../SECURITY.md), and
 
 - Follow enrollment, atomic replay prevention, and middleware recipes in the [Cookbook](cookbook.md).
 - Diagnose sentinel errors and middleware behavior in [Troubleshooting](troubleshooting.md).
+
+The Laravel session store locks each read, write, removal and counter advance across wrappers in one process. A login, expiry or logout touches several keys. Serialize those operations per session when requests can overlap. Use a shared session lock across workers.

@@ -42,6 +42,8 @@ func base32Length(n int) int {
 }
 
 // ToBase32 encodes bytes as uppercase unpadded Base32, like PHP toBase32.
+// The output length ceil(8 * len(input) / 5) must fit in an int. On 32-bit
+// platforms this limits the input to 1,342,177,279 bytes.
 // For example, ToBase32([]byte("0")) returns "GA".
 func ToBase32(input []byte) string {
 	out := make([]byte, base32Length(len(input)))
